@@ -3,9 +3,9 @@ use lgui_assets::{
     AssetBytes, AssetError, AssetResolver, CustomPaintProvider, RenderResources, SceneFragment,
 };
 use lgui_core::core::{
-    CompositingLayerSpec, CustomPaintStyle, IconStyle, OverlayStyle, Point, RadialGradientLayer,
-    RenderPhase, ScenePrimitiveKind, ScrollRasterSpec, StaticLayerSource, StaticLayerSpec, UiId,
-    UiPathCommand, UiScale, VerticalGradientLayer,
+    CompositingLayerSpec, CustomPaintStyle, IconStyle, ImageRequest, OverlayStyle, Point,
+    RadialGradientLayer, RenderPhase, ScenePrimitiveKind, ScrollRasterSpec, StaticLayerSource,
+    StaticLayerSpec, UiId, UiPathCommand, UiScale, VerticalGradientLayer,
 };
 use lgui_render_api::FrameReason;
 
@@ -183,6 +183,40 @@ fn pixel(surface: &SkiaSoftwareSurface, x: usize, y: usize) -> [u8; 4] {
     let (width, _) = surface.size();
     let offset = (y * width as usize + x) * 4;
     surface.pixels()[offset..offset + 4].try_into().unwrap()
+}
+
+#[test]
+fn presents_premultiplied_pixels_without_an_encoded_image() {
+    let id = test_id("raw-pixel");
+    let source = UiImageSource::pixels(
+        "raw-pixel",
+        1,
+        lgui_core::core::PhysicalSize::new(1, 1),
+        Arc::<[u8]>::from([0x20, 0x40, 0x60, 0xff]),
+    )
+    .unwrap();
+    assert!(
+        UiImageSource::pixels(
+            "invalid",
+            1,
+            lgui_core::core::PhysicalSize::new(1, 1),
+            Arc::<[u8]>::from([0; 3]),
+        )
+        .is_none()
+    );
+    let mut surface = SkiaSoftwareSurface::new(TEST_CACHE_BUDGET);
+    let mut scene = Scene::new();
+    scene.push(ScenePrimitive::Image {
+        id,
+        rect: UiRect::new(0.0, 0.0, 32.0, 32.0),
+        source: source.clone(),
+        request: ImageRequest::new(source),
+        fit: ImageFit::Fill,
+        blur: None,
+        phase: RenderPhase::Content,
+    });
+    draw_scene(&mut surface, &scene, true, &[]);
+    assert_eq!(pixel(&surface, 8, 8), [0x20, 0x40, 0x60, 0xff]);
 }
 
 fn primitive_inventory() -> Vec<ScenePrimitive> {

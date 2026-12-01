@@ -284,9 +284,15 @@ impl SkiaPainter<'_> {
         if let Some(image) = self.cache.get(&key) {
             return Ok(Some(image));
         }
-        let bytes: Arc<[u8]> = match source {
+        let decode = |bytes: &[u8]| Image::from_encoded(Data::new_copy(bytes));
+        let image = match source {
             UiImageSource::Static(id) => match render_resources().resolver() {
-                Some(resolver) => resolver.resolve(id).map_err(|error| error.to_string())?,
+                Some(resolver) => decode(
+                    resolver
+                        .resolve(id)
+                        .map_err(|error| error.to_string())?
+                        .as_ref(),
+                ),
                 None => return Ok(None),
             },
             UiImageSource::File(_) | UiImageSource::Url(_) => {
@@ -294,12 +300,21 @@ impl SkiaPainter<'_> {
                     let _ = lgui_assets::request_image(request);
                     return Ok(None);
                 };
-                bytes
+                decode(bytes.as_ref())
             }
-            UiImageSource::Bytes { bytes, .. } => Arc::from(bytes.as_slice()),
+            UiImageSource::Bytes { bytes, .. } => decode(bytes),
+            UiImageSource::Pixels { size, bgra, .. } => {
+                let info = ImageInfo::new(
+                    (size.width, size.height),
+                    ColorType::BGRA8888,
+                    AlphaType::Premul,
+                    None,
+                );
+                let row_bytes = info.min_row_bytes();
+                skia_safe::images::raster_from_data(&info, Data::new_copy(bgra), row_bytes)
+            }
         };
-        let image = Image::from_encoded(Data::new_copy(bytes.as_ref()))
-            .ok_or_else(|| format!("Skia could not decode image {key}"))?;
+        let image = image.ok_or_else(|| format!("Skia could not load image {key}"))?;
         Ok(Some(self.cache.insert(key, image)))
     }
 

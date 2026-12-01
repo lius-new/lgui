@@ -61,6 +61,13 @@ pub enum UiImageSource {
         version: u64,
         bytes: Arc<Vec<u8>>,
     },
+    /// Tightly packed, top-to-bottom, premultiplied BGRA pixels.
+    Pixels {
+        key: String,
+        version: u64,
+        size: PhysicalSize,
+        bgra: Arc<[u8]>,
+    },
 }
 
 impl UiImageSource {
@@ -82,6 +89,26 @@ impl UiImageSource {
             version,
             bytes: bytes.into(),
         }
+    }
+
+    /// Presents pixels that the caller has already produced. A given key and
+    /// version identify one immutable buffer, as with encoded byte sources.
+    pub fn pixels(
+        key: impl Into<String>,
+        version: u64,
+        size: PhysicalSize,
+        bgra: impl Into<Arc<[u8]>>,
+    ) -> Option<Self> {
+        let bgra = bgra.into();
+        let width = usize::try_from(size.width).ok()?;
+        let height = usize::try_from(size.height).ok()?;
+        let length = width.checked_mul(height)?.checked_mul(4)?;
+        (length != 0 && bgra.len() == length).then(|| Self::Pixels {
+            key: key.into(),
+            version,
+            size,
+            bgra,
+        })
     }
 }
 
@@ -213,6 +240,9 @@ impl ImageRequest {
             UiImageSource::File(path) => format!("file:{}", path.display()),
             UiImageSource::Url(url) => format!("url:{url}"),
             UiImageSource::Bytes { key, version, .. } => format!("bytes:{key}:{version}"),
+            UiImageSource::Pixels {
+                key, version, size, ..
+            } => format!("pixels:{key}:{version}:{}x{}", size.width, size.height),
         };
         format!("{}:{source}:{}", self.namespace, self.version)
     }

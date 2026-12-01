@@ -18,6 +18,7 @@ fn estimate_scene_primitive_dynamic_bytes(command: &ScenePrimitive) -> usize {
             .saturating_mul(std::mem::size_of::<UiPathCommand>()),
         ScenePrimitive::Image { source, .. } => match source {
             UiImageSource::Bytes { bytes, key, .. } => bytes.len().saturating_add(key.len()),
+            UiImageSource::Pixels { bgra, key, .. } => bgra.len().saturating_add(key.len()),
             UiImageSource::Url(value) => value.len(),
             UiImageSource::File(value) => value.as_os_str().len(),
             UiImageSource::Static(value) => value.len(),

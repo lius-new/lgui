@@ -153,7 +153,7 @@ pub fn request_image(request: &ImageRequest) -> ImageStatus {
     IMAGE_CACHE_HANDLE.with(|current| {
         current.borrow().as_ref().map_or_else(
             || match request.source() {
-                ImageSource::Static(_) | ImageSource::Bytes { .. } => ImageStatus::Ready,
+                ImageSource::Static(_) | ImageSource::Bytes { .. } | ImageSource::Pixels { .. } => ImageStatus::Ready,
                 ImageSource::File(_) | ImageSource::Url(_) => ImageStatus::Failed,
             },
             |cache| cache.request(request),
@@ -238,7 +238,7 @@ pub(crate) fn async_image_cache(
     let request_budget = Arc::clone(&budget);
     let request_governor = governor.clone();
     let request = move |request: &ImageRequest| match request.source() {
-        ImageSource::Static(_) | ImageSource::Bytes { .. } => ImageStatus::Ready,
+        ImageSource::Static(_) | ImageSource::Bytes { .. } | ImageSource::Pixels { .. } => ImageStatus::Ready,
         ImageSource::File(_) | ImageSource::Url(_) => request_async_image(
             Arc::clone(&request_state),
             request_loader.clone(),
@@ -433,7 +433,7 @@ fn request_async_image(
                     .map(Arc::<[u8]>::from)
                     .map_err(|error| AssetError::NotFound(error.to_string())),
                 ImageSource::Url(url) => load_url_image(&loader, &governor, &request, url),
-                ImageSource::Static(_) | ImageSource::Bytes { .. } => unreachable!(),
+                ImageSource::Static(_) | ImageSource::Bytes { .. } | ImageSource::Pixels { .. } => unreachable!(),
             };
             finish_async_image(
                 &state,

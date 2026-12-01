@@ -323,6 +323,9 @@ pub(super) fn image_key(source: &UiImageSource) -> String {
         UiImageSource::File(path) => format!("file:{}", path.display()),
         UiImageSource::Url(url) => format!("url:{url}"),
         UiImageSource::Bytes { key, version, .. } => format!("bytes:{key}:{version}"),
+        UiImageSource::Pixels {
+            key, version, size, ..
+        } => format!("pixels:{key}:{version}:{}x{}", size.width, size.height),
     }
 }
 
