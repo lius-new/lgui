@@ -774,6 +774,10 @@ impl WinitWindow {
         #[cfg(feature = "diagnostics")]
         let frame_started = Instant::now();
         let commit = self.session.render_view(&self.view, viewport, self.scale);
+        // A reactive update can change the cursor even when the pointer and pixels are still.
+        if let Some(point) = self.cursor {
+            self.sync_cursor(point);
+        }
         #[cfg(target_os = "windows")]
         super::winit_windows::set_maximize_button(
             &self.window,
