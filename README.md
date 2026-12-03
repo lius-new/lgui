@@ -59,7 +59,7 @@ The workspace publishes twelve packages with one owner for each responsibility:
 | `lgui-core` | Portable application runtime, components, layout, input, Scene, windows, and memory governance |
 | `lgui-assets` | Image loading and caching, render resources, custom paint providers, and SVG icons |
 | `lgui-diagnostics` | Frame samples, renderer metrics, collectors, and diagnostics providers |
-| `lgui-services` | Clipboard, dialogs, URL opening, notifications, and tray contracts and adapters |
+| `lgui-services` | Clipboard, dialogs, URL opening, incoming URLs, notifications, and tray contracts and adapters |
 | `lgui-router` | Route history, matching, declarative routes, outlets, and navigation hooks |
 | `lgui-store` | Application-scoped stores, selectors, actions, and subscriptions |
 | `lgui-widgets` | Theme tokens and reusable controls |

@@ -7,6 +7,8 @@ mod application;
 pub mod clipboard;
 #[cfg(feature = "dialogs")]
 pub mod dialogs;
+#[cfg(feature = "incoming-url")]
+pub mod incoming_url;
 pub mod notification;
 #[cfg(feature = "open-url")]
 pub mod open_url;

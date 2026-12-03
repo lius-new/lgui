@@ -19,6 +19,7 @@ clipboard = ["lgui-services/clipboard"]
 diagnostics = ["dep:lgui-diagnostics"]
 dialogs = ["lgui-services/dialogs"]
 images = ["dep:lgui-assets", "lgui-assets/backend-winit"]
+incoming-url = ["lgui-services/incoming-url", "dep:objc2", "dep:objc2-foundation"]
 multi-window = []
 notifications = ["lgui-services/notifications"]
 open-url = ["lgui-services/open-url"]
@@ -62,9 +63,10 @@ skia-safe = { version = "=0.99.0", optional = true, default-features = false, fe
 skia-safe = { version = "=0.99.0", optional = true, default-features = false, features = ["all-linux", "vulkan"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-objc2 = { version = "0.6.3", optional = true, default-features = false }
+objc2 = { version = "0.6.3", optional = true, default-features = false, features = ["std"] }
 objc2-app-kit = { version = "0.3.2", optional = true, default-features = false, features = ["objc2-quartz-core", "NSView", "NSResponder"] }
 objc2-core-foundation = { version = "0.3.2", optional = true, default-features = false }
+objc2-foundation = { version = "0.3.2", optional = true, default-features = false, features = ["std", "NSAppleEventDescriptor", "NSAppleEventManager", "NSObject", "NSString"] }
 objc2-metal = { version = "0.3.2", optional = true, default-features = false, features = ["MTLCommandBuffer", "MTLCommandQueue", "MTLDevice", "MTLDrawable", "MTLPixelFormat"] }
 objc2-quartz-core = { version = "0.3.2", optional = true, default-features = false, features = ["objc2-core-foundation", "objc2-metal", "CAMetalLayer"] }
 skia-safe = { version = "=0.99.0", optional = true, default-features = false, features = ["metal"] }

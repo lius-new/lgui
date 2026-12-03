@@ -1,6 +1,7 @@
 #[cfg(any(
     feature = "clipboard",
     feature = "dialogs",
+    feature = "incoming-url",
     feature = "notifications",
     feature = "tray"
 ))]
@@ -88,6 +89,12 @@ pub trait ServicesContextExt {
     #[cfg(feature = "open-url")]
     fn open_url(&self, url: &str) -> Result<(), crate::open_url::OpenUrlError>;
 
+    /// The queue of URLs the system hands to this application, once the
+    /// backend has started. `None` before that, and with a backend that has no
+    /// such channel.
+    #[cfg(feature = "incoming-url")]
+    fn incoming_urls(&self) -> Option<Arc<crate::incoming_url::IncomingUrls>>;
+
     #[cfg(feature = "dialogs")]
     fn file_dialogs(&self) -> Arc<crate::dialogs::FileDialogHandle>;
 }
@@ -110,6 +117,11 @@ impl ServicesContextExt for ApplicationContext {
         self.try_resource::<crate::open_url::OpenUrlHandle>()
             .map(|opener| opener.open(url))
             .unwrap_or_else(|| crate::open_url::system_url_opener().open(url))
+    }
+
+    #[cfg(feature = "incoming-url")]
+    fn incoming_urls(&self) -> Option<Arc<crate::incoming_url::IncomingUrls>> {
+        self.try_resource::<crate::incoming_url::IncomingUrls>()
     }
 
     #[cfg(feature = "dialogs")]

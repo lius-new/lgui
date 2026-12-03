@@ -52,6 +52,10 @@ pub use lgui_services::dialogs;
 pub use lgui_services::dialogs::{
     FileDialogFilter, FileDialogHandle, FileDialogOptions, FileDialogService,
 };
+#[cfg(feature = "incoming-url")]
+pub use lgui_services::incoming_url;
+#[cfg(feature = "incoming-url")]
+pub use lgui_services::incoming_url::{IncomingUrlHandler, IncomingUrls};
 #[cfg(feature = "open-url")]
 pub use lgui_services::open_url as desktop;
 #[cfg(feature = "open-url")]
@@ -123,6 +127,8 @@ pub mod prelude {
     pub use lgui_services::dialogs::{
         FileDialogFilter, FileDialogHandle, FileDialogOptions, FileDialogService,
     };
+    #[cfg(feature = "incoming-url")]
+    pub use lgui_services::incoming_url::{IncomingUrlHandler, IncomingUrls};
     #[cfg(feature = "open-url")]
     pub use lgui_services::open_url::{OpenUrlError, OpenUrlHandle, UrlOpener};
     pub use lgui_services::{

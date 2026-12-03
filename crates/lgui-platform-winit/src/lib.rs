@@ -57,6 +57,9 @@ use lgui_render_api::{FrameInfo, FrameReason, MemoryPressure};
 #[cfg(feature = "renderer-skia")]
 use lgui_render_skia::SkiaSoftwareSurface;
 
+#[cfg(all(feature = "incoming-url", target_os = "macos"))]
+#[allow(unsafe_code)]
+mod incoming_url_macos;
 #[cfg(feature = "accessibility")]
 #[path = "accessibility.rs"]
 mod winit_accessibility;

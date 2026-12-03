@@ -51,6 +51,18 @@ impl ApplicationBackend for WinitApplication {
             .build()
             .map_err(|error| WinitApplicationError(error.to_string()))?;
         let proxy = event_loop.create_proxy();
+        // The queue exists on every platform, so an application asks for it the
+        // same way everywhere. Only macOS delivers into it: elsewhere the system
+        // starts a process with the URL as an argument instead.
+        #[cfg(feature = "incoming-url")]
+        {
+            let incoming = lgui_services::incoming_url::install(&context);
+            // Before the loop runs, or the URL that started this process is lost.
+            #[cfg(target_os = "macos")]
+            super::incoming_url_macos::register(incoming);
+            #[cfg(not(target_os = "macos"))]
+            let _ = incoming;
+        }
         lgui_core::backend::install_window_commands(&context.windows(), {
             let proxy = proxy.clone();
             move |command| {
