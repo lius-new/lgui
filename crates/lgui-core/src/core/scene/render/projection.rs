@@ -11,7 +11,13 @@ pub(super) fn project_command(command: &ScenePrimitive, scale: UiScale) -> Scene
             phase,
         } => ScenePrimitive::Rect {
             id: id.clone(),
-            rect: scale.physical_ui_rect(*rect),
+            // A plain fill is put on the pixel grid. A rounded or stroked rect keeps its
+            // fractional edges: its outline is drawn around them.
+            rect: if style.radius <= 0.0 && style.stroke.is_none() {
+                scale.snapped_ui_rect(*rect)
+            } else {
+                scale.physical_ui_rect(*rect)
+            },
             style: project_visual_style(*style, scale),
             phase: *phase,
         },
@@ -281,7 +287,8 @@ pub(super) fn project_command(command: &ScenePrimitive, scale: UiScale) -> Scene
             phase,
         } => ScenePrimitive::Clip {
             id: id.clone(),
-            rect: scale.physical_ui_rect(*rect),
+            // The same grid as the fills inside it, so no edge of a clip is partly covered.
+            rect: scale.snapped_ui_rect(*rect),
             commands: commands
                 .iter()
                 .map(|command| project_command(command, scale))

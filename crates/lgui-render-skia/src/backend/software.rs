@@ -489,3 +489,158 @@ mod startup_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod pinned_row_tests {
+    use super::*;
+    use lgui_core::core::{RenderPhase, UiId, UiScale};
+    use lgui_render_api::FrameReason;
+
+    const ROW: f32 = 20.0;
+    const BG: Color = Color(0x111216);
+
+    fn fill(name: &str, rect: UiRect, color: Color) -> ScenePrimitive {
+        ScenePrimitive::Rect {
+            id: UiId::owned(name.to_owned()),
+            rect,
+            style: VisualStyle::filled(color),
+            phase: RenderPhase::Content,
+        }
+    }
+
+    fn label(name: &str, rect: UiRect, text: &str) -> ScenePrimitive {
+        ScenePrimitive::Text {
+            id: UiId::owned(name.to_owned()),
+            rect,
+            text: text.to_owned().into(),
+            style: TextStyle::new(Color::WHITE, 12.0, 400),
+            phase: RenderPhase::Content,
+        }
+    }
+
+    /// A tree drawer with three pinned rows at `top`, rows scrolling beneath them.
+    fn scene(left: f32, right: f32, top: f32, window: f32, with_content: bool) -> (Scene, UiRect) {
+        let bounds = UiRect::new(0.0, 0.0, window, 220.0);
+        let mut scene = Scene::new();
+        scene.push(fill("window", bounds, Color(0x000000)));
+        scene.push(fill("sidebar", UiRect::new(left, top - 8.0, right, 220.0), BG));
+        if with_content {
+            let mut rows = Vec::new();
+            let mut y = top - 13.0; // a scroll offset that is not a whole row
+            let mut n = 0;
+            while y < 220.0 {
+                rows.push(label(
+                    &format!("row-{n}"),
+                    UiRect::new(left + 40.0, y + 2.0, left + 400.0, y + 18.0),
+                    "app-icon-transparent-128.png",
+                ));
+                y += ROW;
+                n += 1;
+            }
+            scene.push(ScenePrimitive::Clip {
+                id: UiId::new("content"),
+                rect: UiRect::new(left, top, right, 220.0),
+                commands: rows,
+                child_signature: 1,
+                phase: RenderPhase::Content,
+            });
+        }
+        for depth in (0..3).rev() {
+            let y = top + depth as f32 * ROW;
+            let row = UiRect::new(left, y, right, y + ROW);
+            scene.push(ScenePrimitive::Clip {
+                id: UiId::owned(format!("sticky-{depth}")),
+                rect: row,
+                commands: vec![
+                    fill(&format!("fill-{depth}"), row, BG),
+                    label(
+                        &format!("name-{depth}"),
+                        UiRect::new(left + 20.0, y + 2.0, left + 70.0, y + 18.0),
+                        "icons",
+                    ),
+                ],
+                child_signature: 2,
+                phase: RenderPhase::Content,
+            });
+        }
+        (scene, bounds)
+    }
+
+    fn render(scale: UiScale, scene: &Scene, bounds: UiRect, banded: bool) -> (Vec<u8>, i32) {
+        let viewport = scale.physical_rect(bounds);
+        let physical = scene.project_to_physical(scale);
+        let (width, height) = (viewport.width() as usize, viewport.height() as usize);
+        let frame = FrameInfo::new(viewport, &[], scale, FrameReason::SceneChange, true);
+        let mut surface = SkiaSoftwareSurface::new_opaque(1024 * 1024);
+        if !banded {
+            surface.draw(&physical, &frame).unwrap();
+            return (surface.pixels().to_vec(), viewport.width());
+        }
+        let rows = (64 * 1024 / (viewport.width().max(1) * 4)).clamp(8, 256);
+        let mut window = vec![0u8; width * height * 4];
+        surface
+            .draw_banded(&physical, &frame, rows, |rect, bytes| {
+                let row = rect.width() as usize * 4;
+                for line in 0..rect.height() as usize {
+                    let at = ((rect.top as usize + line) * width + rect.left as usize) * 4;
+                    window[at..at + row].copy_from_slice(&bytes[line * row..(line + 1) * row]);
+                }
+                Ok(())
+            })
+            .unwrap();
+        (window, viewport.width())
+    }
+
+    /// The most the rows of the pinned area differ from a drawing without the rows beneath,
+    /// away from the pinned names, and the physical rows where that happens.
+    fn leak(scale_factor: f32, left: f32, right: f32, top: f32, window: f32, banded: bool) -> (u8, Vec<i32>) {
+        let scale = UiScale::new(scale_factor);
+        let (with, bounds) = scene(left, right, top, window, true);
+        let (without, _) = scene(left, right, top, window, false);
+        let (a, width) = render(scale, &with, bounds, banded);
+        let (b, _) = render(scale, &without, bounds, banded);
+        let first = (top * scale_factor + 0.5).floor() as i32;
+        let last = ((top + 3.0 * ROW) * scale_factor + 0.5).floor() as i32;
+        let x0 = ((left + 75.0) * scale_factor) as i32;
+        let x1 = ((right - 5.0) * scale_factor) as i32;
+        let mut worst = 0u8;
+        let mut rows = Vec::new();
+        for y in first..last {
+            let mut row_worst = 0u8;
+            for x in x0..x1 {
+                let at = ((y * width + x) * 4) as usize;
+                for c in 0..3 {
+                    row_worst = row_worst.max(a[at + c].abs_diff(b[at + c]));
+                }
+            }
+            if row_worst > 0 {
+                rows.push(y);
+            }
+            worst = worst.max(row_worst);
+        }
+        (worst, rows)
+    }
+
+    /// Rows pinned one above the other meet at edges that, at a scale such as 0.8, lie inside a
+    /// device pixel. The text scrolling beneath must not show through where they meet.
+    #[test]
+    fn pinned_rows_leave_no_seam_for_the_text_beneath() {
+        let (left, right, window) = (300.0, 646.0, 700.0);
+        for scale in [0.8_f32, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75] {
+            // Tops in whole logical pixels, and the 32 of a title bar.
+            for top in (0..20).map(|top| top as f32).chain([32.0, 37.5]) {
+                // At scale 1 the scene is drawn as it is, with no projection to snap in.
+                if scale == 1.0 && top.fract() != 0.0 {
+                    continue;
+                }
+                for banded in [false, true] {
+                    let (worst, rows) = leak(scale, left, right, top, window, banded);
+                    assert_eq!(
+                        worst, 0,
+                        "scale {scale}, top {top}, banded {banded}: text shows in rows {rows:?}"
+                    );
+                }
+            }
+        }
+    }
+}

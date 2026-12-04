@@ -577,7 +577,8 @@ fn physical_projection_scales_nested_raster_commands_and_cache_keys() {
     else {
         panic!("expected clip");
     };
-    assert_eq!(*rect, UiRect::new(1.5, 1.5, 4.5, 4.5));
+    // 1.5 to 4.5 on the pixel grid: a half goes up.
+    assert_eq!(*rect, UiRect::new(2.0, 2.0, 5.0, 5.0));
     assert_ne!(*child_signature, 5);
 
     let ScenePrimitive::Text { rect, style, .. } = &commands[0] else {

@@ -272,6 +272,32 @@ impl UiScale {
         )
     }
 
+    /// Where an axis-aligned fill or clip lies on the device pixel grid. A fractional edge would
+    /// cover only part of a pixel, and where two rects meet inside one pixel each covers only
+    /// part of it, so what lies beneath shows through the seam. Edges are rounded to the nearest
+    /// pixel, a half going up, by one rule for every rect: rects that share an edge still share
+    /// it, and no pixel is partly covered. A span under two pixels, a hairline, keeps its width
+    /// instead, at least one pixel, so that it neither vanishes nor doubles.
+    pub fn snapped_ui_rect(self, logical: UiRect) -> UiRect {
+        let (left, right) = self.snapped_span(logical.left, logical.right);
+        let (top, bottom) = self.snapped_span(logical.top, logical.bottom);
+        UiRect::new(left, top, right, bottom)
+    }
+
+    fn snapped_span(self, start: f32, end: f32) -> (f32, f32) {
+        let (start, end) = (self.physical_ui_value(start), self.physical_ui_value(end));
+        let length = end - start;
+        if length <= 0.0 {
+            return (start, end);
+        }
+        let first = (start + 0.5).floor();
+        if length < 2.0 {
+            (first, first + length.round().max(1.0))
+        } else {
+            (first, (end + 0.5).floor())
+        }
+    }
+
     pub fn logical_rect(self, physical: PhysicalRect) -> UiRect {
         UiRect::new(
             self.logical_value(physical.left),
