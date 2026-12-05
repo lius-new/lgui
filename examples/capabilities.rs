@@ -98,7 +98,6 @@ fn floating_overlay(visible: bool, close: State<bool>, outside: State<bool>) -> 
     .focus_scope()
     .on_close_requested(move |_| close.set(false))
     .on_outside_pointer(move |_, _, _| outside.set(false))
-    .into()
 }
 
 fn app(cx: &mut RenderCx<'_, '_>) -> Element {
