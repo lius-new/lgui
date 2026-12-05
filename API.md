@@ -516,3 +516,10 @@ debug runtime exposes the same data through `memory.snapshot`; `memory.trim` acc
 `cx.spawn` and event-context task APIs accept ordinary Futures through the configured `UiExecutor`.
 The runtime owns cancellation, UI wake, and delivery to the correct Application. The optional
 `tokio` feature is an executor adapter, not a business network runtime.
+
+## Headless Testing
+
+With the `renderer-skia` feature, `lgui::testing::install_skia_text_environment(&context)` installs the
+Skia text system and the application's configured fonts for a test that lays out or renders text
+without a window. Keep the returned guard alive for the whole test. Applications should use it
+instead of the `#[doc(hidden)]` `lgui::backend` module.

@@ -176,3 +176,32 @@ pub use lgui_platform_winit::{
 };
 #[cfg(feature = "renderer-skia")]
 pub use lgui_render_skia as render_skia;
+
+/// Support for tests that lay out and render without opening a window.
+#[cfg(feature = "renderer-skia")]
+pub mod testing {
+    use crate::application::ApplicationContext;
+
+    /// Installs the Skia text system and the application's configured fonts.
+    ///
+    /// Text measured or painted while the returned guard is alive uses the same
+    /// font setup as a running desktop backend. Keep the guard for the whole test;
+    /// dropping it removes the installation.
+    pub fn install_skia_text_environment(context: &ApplicationContext) -> impl Sized + use<> {
+        lgui_core::backend::install_text_environment(
+            context,
+            lgui_render_skia::skia_text_system_handle(),
+        )
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn the_text_environment_can_be_installed_for_an_empty_context() {
+            let context = ApplicationContext::empty(Default::default());
+            let _guard = install_skia_text_environment(&context);
+        }
+    }
+}
