@@ -125,6 +125,37 @@ impl UiSession {
         self.runtime.handle_default_action(&self.tree, action)
     }
 
+    /// Runs every handler and default action that one runtime output produced.
+    ///
+    /// This is [`dispatch_runtime_output`](crate::core::dispatch_runtime_output) with the
+    /// session's own default-action handling, for callers that have no use for the
+    /// per-handler contexts: tests, and applications that drive a session directly.
+    pub fn dispatch_output(
+        &mut self,
+        output: crate::core::RuntimeOutput,
+        application: &crate::application::ApplicationContext,
+        window: &crate::window::WindowId,
+    ) -> crate::core::RuntimeOutput {
+        crate::core::dispatch_runtime_output(
+            output,
+            application,
+            window,
+            |action| self.handle_default_action(action),
+            |_| {},
+        )
+    }
+
+    /// Sends one input event through the session and runs everything it triggers.
+    pub fn dispatch_input(
+        &mut self,
+        input: crate::core::InputEvent,
+        application: &crate::application::ApplicationContext,
+        window: &crate::window::WindowId,
+    ) -> crate::core::RuntimeOutput {
+        let output = self.handle_input(input);
+        self.dispatch_output(output, application, window)
+    }
+
     pub fn commit(&mut self, viewport: UiRect) -> HostCommit {
         self.layout.set_viewport(viewport);
         let changes = self.tree.take_projection_changes();

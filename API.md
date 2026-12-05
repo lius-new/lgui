@@ -523,3 +523,10 @@ With the `renderer-skia` feature, `lgui::testing::install_skia_text_environment(
 Skia text system and the application's configured fonts for a test that lays out or renders text
 without a window. Keep the returned guard alive for the whole test. Applications should use it
 instead of the `#[doc(hidden)]` `lgui::backend` module.
+
+## Driving A Session Directly
+
+`UiSession::dispatch_input(input, &application, &window)` sends one input event through the session
+and runs every handler and default action it triggers. `dispatch_output(output, ...)` does the same
+for an output already obtained from `handle_input`. Use `core::dispatch_runtime_output` instead when
+each handler context must be observed.

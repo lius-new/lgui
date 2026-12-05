@@ -455,3 +455,64 @@ fn signal_binding_patches_its_node_without_running_any_component() {
         .set(true);
     assert!(session.apply_pending_updates().dirty_ids.is_empty());
 }
+
+#[test]
+fn dispatch_input_runs_the_handlers_an_input_event_triggers() {
+    use crate::{
+        application::ApplicationContext,
+        core::{HostTree, UiNode, UiNodeKind},
+        window::WindowId,
+    };
+    let clicks = Arc::new(AtomicUsize::new(0));
+    let mut tree = HostTree::new();
+    tree.push(
+        UiNode::new(
+            UiId::owned("button"),
+            UiNodeKind::Button,
+            UiRect::new(0.0, 0.0, 100.0, 100.0),
+        )
+        .interaction(InteractionRole::Button)
+        .on_click({
+            let clicks = Arc::clone(&clicks);
+            move |_| {
+                clicks.fetch_add(1, Ordering::SeqCst);
+            }
+        }),
+    );
+    let mut session = UiSession::new();
+    session.replace_tree(tree);
+    let application = ApplicationContext::empty(crate::memory::test_memory_options());
+    let window = WindowId::new("test");
+    let point = Point::new(10.0, 10.0);
+
+    session.dispatch_input(
+        InputEvent::PointerDown {
+            pointer: PointerData::mouse(point),
+            button: PointerButton::Left,
+        },
+        &application,
+        &window,
+    );
+    assert_eq!(clicks.load(Ordering::SeqCst), 0);
+    session.dispatch_input(
+        InputEvent::PointerUp {
+            pointer: PointerData::mouse(point),
+            button: PointerButton::Left,
+        },
+        &application,
+        &window,
+    );
+    assert_eq!(clicks.load(Ordering::SeqCst), 1);
+
+    let output = session.handle_input(InputEvent::PointerDown {
+        pointer: PointerData::mouse(point),
+        button: PointerButton::Left,
+    });
+    session.dispatch_output(output, &application, &window);
+    let output = session.handle_input(InputEvent::PointerUp {
+        pointer: PointerData::mouse(point),
+        button: PointerButton::Left,
+    });
+    session.dispatch_output(output, &application, &window);
+    assert_eq!(clicks.load(Ordering::SeqCst), 2);
+}
