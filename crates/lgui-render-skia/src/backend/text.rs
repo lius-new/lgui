@@ -308,21 +308,45 @@ fn visual_center_offset(
     Some((bounds.height() * 0.5 - line.baseline as f32 + height * 0.5).max(0.0))
 }
 
+type Caret = (usize, lgui_core::text::TextAffinity, UiRect);
+
 pub(super) fn portable_text_layout(
     paragraph: &Paragraph,
     request: &lgui_core::text::TextLayoutRequest<'_>,
 ) -> lgui_core::text::TextLayout {
     let utf16_boundaries = char_utf16_boundaries(request.text);
-    let byte_boundaries = char_byte_boundaries(request.text);
-    let content_height = paragraph.height();
     let offset_y = request.bounds.top
         + vertical_align_offset(paragraph, request.bounds, request.vertical_align);
-    let offset_x = request.bounds.left;
-    let lines = paragraph
+    let offset = (request.bounds.left, offset_y);
+    let lines = layout_lines(paragraph, &utf16_boundaries, offset);
+    let clusters = layout_clusters(paragraph, request.text, &utf16_boundaries, offset);
+    let (mut carets, has_caret) = paragraph_carets(paragraph, &utf16_boundaries, offset);
+    carets.extend(fallback_carets(
+        &utf16_boundaries,
+        &has_caret,
+        &clusters,
+        &lines,
+    ));
+    lgui_core::text::TextLayout::new(
+        paragraph.longest_line(),
+        paragraph.height(),
+        paragraph.did_exceed_max_lines(),
+        lines,
+        clusters,
+        carets,
+    )
+}
+
+fn layout_lines(
+    paragraph: &Paragraph,
+    utf16_boundaries: &[usize],
+    (offset_x, offset_y): (f32, f32),
+) -> Vec<lgui_core::text::TextLineMetrics> {
+    paragraph
         .get_line_metrics()
         .into_iter()
         .map(|line| lgui_core::text::TextLineMetrics {
-            range: utf16_range_to_char_range(&utf16_boundaries, line.start_index..line.end_index),
+            range: utf16_range_to_char_range(utf16_boundaries, line.start_index..line.end_index),
             bounds: UiRect::new(
                 offset_x + line.left as f32,
                 offset_y + (line.baseline - line.ascent) as f32,
@@ -332,9 +356,18 @@ pub(super) fn portable_text_layout(
             baseline: offset_y + line.baseline as f32,
             hard_break: line.hard_break,
         })
-        .collect::<Vec<_>>();
+        .collect()
+}
+
+fn layout_clusters(
+    paragraph: &Paragraph,
+    text: &str,
+    utf16_boundaries: &[usize],
+    (offset_x, offset_y): (f32, f32),
+) -> Vec<lgui_core::text::TextCluster> {
+    let byte_boundaries = char_byte_boundaries(text);
     let mut clusters = Vec::new();
-    for (start_byte, grapheme) in request.text.grapheme_indices(true) {
+    for (start_byte, grapheme) in text.grapheme_indices(true) {
         let end_byte = start_byte + grapheme.len();
         let range = byte_range_to_char_range(&byte_boundaries, start_byte..end_byte);
         let utf16_range = utf16_boundaries[range.start]..utf16_boundaries[range.end];
@@ -352,6 +385,15 @@ pub(super) fn portable_text_layout(
             });
         }
     }
+    clusters
+}
+
+/// Carets the paragraph reports directly, plus which character indices received one.
+fn paragraph_carets(
+    paragraph: &Paragraph,
+    utf16_boundaries: &[usize],
+    (offset_x, offset_y): (f32, f32),
+) -> (Vec<Caret>, Vec<bool>) {
     let mut carets = Vec::with_capacity(utf16_boundaries.len() * 2);
     let mut has_caret = vec![false; utf16_boundaries.len()];
     for char_index in 0..utf16_boundaries.len() {
@@ -381,6 +423,17 @@ pub(super) fn portable_text_layout(
             }
         }
     }
+    (carets, has_caret)
+}
+
+/// Carets for characters the paragraph gave none, derived from cluster or line geometry.
+fn fallback_carets(
+    utf16_boundaries: &[usize],
+    has_caret: &[bool],
+    clusters: &[lgui_core::text::TextCluster],
+    lines: &[lgui_core::text::TextLineMetrics],
+) -> Vec<Caret> {
+    let mut carets = Vec::new();
     // Preserve the first matching cluster at shared boundaries, as the old
     // linear search did, without rescanning all geometry for every character.
     let mut boundary_clusters = vec![None; utf16_boundaries.len()];
@@ -428,14 +481,7 @@ pub(super) fn portable_text_layout(
             ));
         }
     }
-    lgui_core::text::TextLayout::new(
-        paragraph.longest_line(),
-        content_height,
-        paragraph.did_exceed_max_lines(),
-        lines,
-        clusters,
-        carets,
-    )
+    carets
 }
 
 pub(super) fn paragraph_caret_rect(
