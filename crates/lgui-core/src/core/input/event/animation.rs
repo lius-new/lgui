@@ -8,104 +8,80 @@ pub fn apply_events_to_animations(
 ) -> bool {
     let mut changed = false;
     for event in events {
-        match event {
-            UiEvent::HoverChanged { previous, current } => {
-                if let Some(id) = previous {
-                    changed |= set_node_animation_targets(
-                        tree,
-                        animations,
-                        id,
-                        AnimProperty::Hover,
-                        false,
-                    );
-                }
-                if let Some(hit) = current {
-                    changed |= set_node_animation_targets(
-                        tree,
-                        animations,
-                        hit.id,
-                        AnimProperty::Hover,
-                        true,
-                    );
-                }
-            }
-            UiEvent::PressedChanged { previous, current } => {
-                if let Some(id) = previous {
-                    changed |= set_node_animation_targets(
-                        tree,
-                        animations,
-                        id,
-                        AnimProperty::Pressed,
-                        false,
-                    );
-                }
-                if let Some(hit) = current {
-                    changed |= set_node_animation_targets(
-                        tree,
-                        animations,
-                        hit.id,
-                        AnimProperty::Pressed,
-                        true,
-                    );
-                }
-            }
-            UiEvent::Clicked(hit) => {
-                changed |=
-                    set_node_animation_targets(tree, animations, hit.id, AnimProperty::Focus, true);
-            }
-            UiEvent::Wheel { .. } => {}
-            UiEvent::TextInput { .. }
-            | UiEvent::ImeStarted { .. }
-            | UiEvent::ImeUpdated { .. }
-            | UiEvent::ImeEnded { .. }
-            | UiEvent::Keyboard { .. }
-            | UiEvent::PointerPressed { .. }
-            | UiEvent::PointerMoved { .. }
-            | UiEvent::PointerDragged { .. }
-            | UiEvent::PointerReleased { .. }
-            | UiEvent::SemanticValue { .. }
-            | UiEvent::SemanticAction { .. } => {}
-            UiEvent::FocusChanged { previous, current } => {
-                if let Some(id) = previous {
-                    changed |= set_node_animation_targets(
-                        tree,
-                        animations,
-                        id,
-                        AnimProperty::Focus,
-                        false,
-                    );
-                }
-                if let Some(hit) = current {
-                    changed |= set_node_animation_targets(
-                        tree,
-                        animations,
-                        hit.id,
-                        AnimProperty::Focus,
-                        true,
-                    );
-                }
-            }
-            UiEvent::PointerLeft { previous } => {
-                if let Some(id) = previous {
-                    changed |= set_node_animation_targets(
-                        tree,
-                        animations,
-                        id.clone(),
-                        AnimProperty::Hover,
-                        false,
-                    );
-                    changed |= set_node_animation_targets(
-                        tree,
-                        animations,
-                        id,
-                        AnimProperty::Pressed,
-                        false,
-                    );
-                }
-            }
-        }
+        changed |= apply_event_to_animations(tree, animations, event);
     }
     changed
+}
+
+/// Moves the animation targets of one property off `previous` and onto `current`.
+fn transfer_property(
+    tree: &HostTree,
+    animations: &mut AnimationRegistry,
+    property: AnimProperty,
+    previous: Option<UiId>,
+    current: Option<UiId>,
+) -> bool {
+    let mut changed = false;
+    if let Some(id) = previous {
+        changed |= set_node_animation_targets(tree, animations, id, property, false);
+    }
+    if let Some(id) = current {
+        changed |= set_node_animation_targets(tree, animations, id, property, true);
+    }
+    changed
+}
+
+fn apply_event_to_animations(
+    tree: &HostTree,
+    animations: &mut AnimationRegistry,
+    event: UiEvent,
+) -> bool {
+    match event {
+        UiEvent::HoverChanged { previous, current } => transfer_property(
+            tree,
+            animations,
+            AnimProperty::Hover,
+            previous,
+            current.map(|hit| hit.id),
+        ),
+        UiEvent::PressedChanged { previous, current } => transfer_property(
+            tree,
+            animations,
+            AnimProperty::Pressed,
+            previous,
+            current.map(|hit| hit.id),
+        ),
+        UiEvent::FocusChanged { previous, current } => transfer_property(
+            tree,
+            animations,
+            AnimProperty::Focus,
+            previous,
+            current.map(|hit| hit.id),
+        ),
+        UiEvent::Clicked(hit) => {
+            set_node_animation_targets(tree, animations, hit.id, AnimProperty::Focus, true)
+        }
+        UiEvent::PointerLeft { previous: Some(id) } => {
+            let hover =
+                set_node_animation_targets(tree, animations, id.clone(), AnimProperty::Hover, false);
+            let pressed =
+                set_node_animation_targets(tree, animations, id, AnimProperty::Pressed, false);
+            hover | pressed
+        }
+        UiEvent::PointerLeft { previous: None }
+        | UiEvent::Wheel { .. }
+        | UiEvent::TextInput { .. }
+        | UiEvent::ImeStarted { .. }
+        | UiEvent::ImeUpdated { .. }
+        | UiEvent::ImeEnded { .. }
+        | UiEvent::Keyboard { .. }
+        | UiEvent::PointerPressed { .. }
+        | UiEvent::PointerMoved { .. }
+        | UiEvent::PointerDragged { .. }
+        | UiEvent::PointerReleased { .. }
+        | UiEvent::SemanticValue { .. }
+        | UiEvent::SemanticAction { .. } => false,
+    }
 }
 
 fn set_node_animation_targets(

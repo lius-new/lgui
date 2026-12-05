@@ -54,6 +54,19 @@ pub struct SessionRenderTimings {
     pub total_ms: f32,
 }
 
+/// Timings of the mount, focus and animation sync phases of one render.
+#[derive(Clone, Copy, Default)]
+#[cfg_attr(not(feature = "diagnostics-timing"), allow(dead_code))]
+struct SyncTimings {
+    declarative_mount_ms: f32,
+    focus_sync_ms: f32,
+    focus_rebuild_ms: f32,
+    animation_target_sync_ms: f32,
+    animation_rebuild_ms: f32,
+    animation_sync_nodes: usize,
+    focus_sync_needed: bool,
+}
+
 impl UiSession {
     pub fn new() -> Self {
         Self::default()
@@ -172,6 +185,61 @@ impl UiSession {
         )
     }
 
+    /// Mounts `view`, then rebuilds once more when focus or animation targets changed.
+    fn mount_synced_tree(
+        &mut self,
+        retained: HostTree,
+        view: &AppView,
+        viewport: UiRect,
+        scale: UiScale,
+    ) -> (HostTree, HostProjectionMetrics, SyncTimings) {
+        #[cfg_attr(not(feature = "diagnostics-timing"), allow(unused_mut))]
+        let mut timings = SyncTimings::default();
+        #[cfg(feature = "diagnostics-timing")]
+        let mount_started = Instant::now();
+        let (mut tree, mut metrics) =
+            self.build_view_tree_from(retained, Arc::clone(view), viewport, scale);
+        #[cfg(feature = "diagnostics-timing")]
+        {
+            timings.declarative_mount_ms = elapsed_ms(mount_started);
+            timings.focus_sync_needed = tree.needs_focus_sync();
+        }
+        #[cfg(feature = "diagnostics-timing")]
+        let focus_started = Instant::now();
+        let focus_changed = self.runtime.sync_tree_focus(&tree);
+        #[cfg(feature = "diagnostics-timing")]
+        {
+            timings.focus_sync_ms = elapsed_ms(focus_started);
+        }
+        #[cfg(feature = "diagnostics-timing")]
+        let focus_rebuild_started = Instant::now();
+        if focus_changed {
+            (tree, metrics) = self.build_view_tree_from(tree, Arc::clone(view), viewport, scale);
+        }
+        #[cfg(feature = "diagnostics-timing")]
+        {
+            timings.focus_rebuild_ms = elapsed_ms(focus_rebuild_started);
+            timings.animation_sync_nodes = tree.animation_sync_ids().count();
+        }
+        #[cfg(feature = "diagnostics-timing")]
+        let animation_started = Instant::now();
+        let animation_targets_changed = self.runtime.sync_tree_animation_targets(&tree);
+        #[cfg(feature = "diagnostics-timing")]
+        {
+            timings.animation_target_sync_ms = elapsed_ms(animation_started);
+        }
+        #[cfg(feature = "diagnostics-timing")]
+        let animation_rebuild_started = Instant::now();
+        if animation_targets_changed {
+            (tree, metrics) = self.build_view_tree_from(tree, Arc::clone(view), viewport, scale);
+        }
+        #[cfg(feature = "diagnostics-timing")]
+        {
+            timings.animation_rebuild_ms = elapsed_ms(animation_rebuild_started);
+        }
+        (tree, metrics, timings)
+    }
+
     pub fn render_view(&mut self, view: &AppView, viewport: UiRect, scale: UiScale) -> HostCommit {
         #[cfg(feature = "diagnostics-timing")]
         let total_started = Instant::now();
@@ -193,49 +261,12 @@ impl UiSession {
         #[cfg(feature = "diagnostics-timing")]
         let retained_snapshot_ms = elapsed_ms(retained_snapshot_started);
 
-        #[cfg(feature = "diagnostics-timing")]
-        let declarative_mount_started = Instant::now();
-        let (mut tree, mut projection_metrics) =
-            self.build_view_tree_from(retained, Arc::clone(view), viewport, scale);
-        #[cfg(feature = "diagnostics-timing")]
-        let declarative_mount_ms = elapsed_ms(declarative_mount_started);
-
-        #[cfg(feature = "diagnostics-timing")]
-        let focus_sync_started = Instant::now();
-        #[cfg(feature = "diagnostics-timing")]
-        let focus_sync_needed = tree.needs_focus_sync();
-        let focus_changed = self.runtime.sync_tree_focus(&tree);
-        #[cfg(feature = "diagnostics-timing")]
-        let focus_sync_ms = elapsed_ms(focus_sync_started);
-        #[cfg(feature = "diagnostics-timing")]
-        let focus_rebuild_started = Instant::now();
-        if focus_changed {
-            (tree, projection_metrics) =
-                self.build_view_tree_from(tree, Arc::clone(view), viewport, scale);
-        }
-        #[cfg(feature = "diagnostics-timing")]
-        let focus_rebuild_ms = elapsed_ms(focus_rebuild_started);
-        #[cfg(feature = "diagnostics-timing")]
-        let animation_target_sync_started = Instant::now();
-        #[cfg(feature = "diagnostics-timing")]
-        let animation_sync_nodes = tree.animation_sync_ids().count();
-        let animation_targets_changed = self.runtime.sync_tree_animation_targets(&tree);
-        #[cfg(feature = "diagnostics-timing")]
-        let animation_target_sync_ms = elapsed_ms(animation_target_sync_started);
-        #[cfg(feature = "diagnostics-timing")]
-        let animation_rebuild_started = Instant::now();
-        if animation_targets_changed {
-            (tree, projection_metrics) =
-                self.build_view_tree_from(tree, Arc::clone(view), viewport, scale);
-        }
-        #[cfg(feature = "diagnostics-timing")]
-        let animation_rebuild_ms = elapsed_ms(animation_rebuild_started);
+        #[cfg_attr(not(feature = "diagnostics-timing"), allow(unused_variables))]
+        let (tree, projection_metrics, sync) =
+            self.mount_synced_tree(retained, view, viewport, scale);
         self.component_metrics = self.runtime.component_tree().metrics();
         self.projection_metrics = projection_metrics;
         self.replace_tree(tree);
-        #[cfg(feature = "diagnostics-timing")]
-        let focus_animation_sync_ms =
-            focus_sync_ms + focus_rebuild_ms + animation_target_sync_ms + animation_rebuild_ms;
 
         #[cfg(feature = "diagnostics-timing")]
         let layout_started = Instant::now();
@@ -262,14 +293,17 @@ impl UiSession {
                 pending_updates_ms,
                 prepare_render_ms,
                 retained_snapshot_ms,
-                declarative_mount_ms,
-                focus_animation_sync_ms,
-                focus_sync_ms,
-                focus_rebuild_ms,
-                animation_target_sync_ms,
-                animation_rebuild_ms,
-                animation_sync_nodes,
-                focus_sync_needed,
+                declarative_mount_ms: sync.declarative_mount_ms,
+                focus_animation_sync_ms: sync.focus_sync_ms
+                    + sync.focus_rebuild_ms
+                    + sync.animation_target_sync_ms
+                    + sync.animation_rebuild_ms,
+                focus_sync_ms: sync.focus_sync_ms,
+                focus_rebuild_ms: sync.focus_rebuild_ms,
+                animation_target_sync_ms: sync.animation_target_sync_ms,
+                animation_rebuild_ms: sync.animation_rebuild_ms,
+                animation_sync_nodes: sync.animation_sync_nodes,
+                focus_sync_needed: sync.focus_sync_needed,
                 runtime_reconcile_ms: 0.0,
                 layout_ms,
                 host_commit_ms: elapsed_ms(host_commit_started),
