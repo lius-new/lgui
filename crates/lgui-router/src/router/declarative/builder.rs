@@ -269,43 +269,48 @@ fn join_route_pattern(parent: &str, pattern: &str) -> String {
     }
 }
 
+/// Checks the rules of the route's own kind; `saw_fallback` records the not-found route.
+fn validate_kind<R>(route: &Route<R>, inside_path: bool, saw_fallback: &mut bool) {
+    match &route.kind {
+        RouteKind::Layout => {
+            assert!(!route.children.is_empty(), "route layouts require children");
+        }
+        RouteKind::Fallback(_) => {
+            assert!(
+                !*saw_fallback,
+                "only one not-found route is allowed per level"
+            );
+            *saw_fallback = true;
+            assert!(
+                route.children.is_empty(),
+                "not-found routes cannot have children"
+            );
+        }
+        RouteKind::Match(_) => {
+            if route.pattern == "<index>" {
+                assert!(inside_path, "index routes require a parent path");
+                assert!(
+                    route.children.is_empty(),
+                    "index routes cannot have children"
+                );
+            } else {
+                let absolute = route.pattern.starts_with('/');
+                let message = if inside_path {
+                    "child route patterns must be relative"
+                } else {
+                    "root route patterns must be absolute"
+                };
+                assert!(absolute != inside_path, "{message}");
+            }
+        }
+    }
+}
+
 fn validate_level<R>(routes: &[Route<R>], inside_path: bool) {
     let mut sibling_patterns = HashSet::new();
     let mut saw_fallback = false;
     for route in routes {
-        match &route.kind {
-            RouteKind::Layout => {
-                assert!(!route.children.is_empty(), "route layouts require children");
-            }
-            RouteKind::Fallback(_) => {
-                assert!(
-                    !saw_fallback,
-                    "only one not-found route is allowed per level"
-                );
-                saw_fallback = true;
-                assert!(
-                    route.children.is_empty(),
-                    "not-found routes cannot have children"
-                );
-            }
-            RouteKind::Match(_) => {
-                if route.pattern == "<index>" {
-                    assert!(inside_path, "index routes require a parent path");
-                    assert!(
-                        route.children.is_empty(),
-                        "index routes cannot have children"
-                    );
-                } else {
-                    let absolute = route.pattern.starts_with('/');
-                    let message = if inside_path {
-                        "child route patterns must be relative"
-                    } else {
-                        "root route patterns must be absolute"
-                    };
-                    assert!(absolute != inside_path, "{message}");
-                }
-            }
-        }
+        validate_kind(route, inside_path, &mut saw_fallback);
         assert!(
             !saw_fallback || matches!(route.kind, RouteKind::Fallback(_)),
             "the not-found route must be the final sibling"

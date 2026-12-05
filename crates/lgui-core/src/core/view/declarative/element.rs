@@ -304,25 +304,14 @@ impl Element {
         if let Some(phase) = self.phase {
             element = element.render_phase(phase);
         }
-        for animation in self.animations {
-            element = element.animation(animation);
-        }
-        for (property, active) in self.animation_targets {
-            element = element.animation_target(property, active);
-        }
-        if let Some(bounds) = self.paint_bounds {
-            element = element.paint_bounds(bounds);
-        }
-        if self.focus_scope {
-            element = element.focus_scope();
-        }
-        if let Some(shadow) = self.shadow {
-            element = element.shadow(shadow);
-        }
-        for binding in self.bindings {
-            element.push_binding(binding);
-        }
-        element
+        element = animated(element, self.animations, self.animation_targets);
+        finished(
+            element,
+            self.paint_bounds,
+            self.focus_scope,
+            self.shadow,
+            self.bindings,
+        )
     }
 }
 
@@ -456,6 +445,44 @@ impl Element {
         self.render = Box::new(move |cx| render(cx).grid_cell(cell));
         self
     }
+}
+
+/// Adds the element's animations and animation targets.
+fn animated(
+    mut element: UiElement,
+    animations: Vec<AnimationBinding>,
+    targets: Vec<(AnimProperty, bool)>,
+) -> UiElement {
+    for animation in animations {
+        element = element.animation(animation);
+    }
+    for (property, active) in targets {
+        element = element.animation_target(property, active);
+    }
+    element
+}
+
+/// Adds the paint bounds, focus scope, shadow and bindings.
+fn finished(
+    mut element: UiElement,
+    paint_bounds: Option<UiRect>,
+    focus_scope: bool,
+    shadow: Option<crate::core::ShadowStyle>,
+    bindings: Vec<crate::core::NodeBinding>,
+) -> UiElement {
+    if let Some(bounds) = paint_bounds {
+        element = element.paint_bounds(bounds);
+    }
+    if focus_scope {
+        element = element.focus_scope();
+    }
+    if let Some(shadow) = shadow {
+        element = element.shadow(shadow);
+    }
+    for binding in bindings {
+        element.push_binding(binding);
+    }
+    element
 }
 
 fn compile_children(

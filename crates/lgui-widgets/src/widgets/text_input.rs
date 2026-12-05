@@ -560,6 +560,46 @@ fn selection_areas(
     let underline = count(selection.start)..display_cursor(m, password);
     (Vec::new(), layout.selection_rects(underline))
 }
+/// Moves the cursor to the start or end of its line, or of the text with `ctrl`.
+fn move_to_edge(next: &mut TextInputModel, end: bool, ctrl: bool, extend: bool) {
+    next.cursor = match (end, ctrl) {
+        (false, true) => 0,
+        (false, false) => next.text[..next.cursor].rfind('\n').map_or(0, |i| i + 1),
+        (true, true) => next.text.len(),
+        (true, false) => next.text[next.cursor..]
+            .find('\n')
+            .map_or(next.text.len(), |i| next.cursor + i),
+    };
+    if !extend {
+        next.anchor = next.cursor;
+    }
+}
+
+/// Copies the selection to the clipboard; a cut also removes it when the input is editable.
+fn copy_or_cut(next: &mut TextInputModel, cut: bool, mode: InputMode, clipboard: &TextClipboard) {
+    if mode.password {
+        return;
+    }
+    if let Some(write) = &clipboard.write {
+        write(next.text[next.selection()].to_owned());
+    }
+    if cut && !mode.read_only {
+        next.replace_selection("");
+    }
+}
+
+/// Replaces the selection with the clipboard text, dropping line breaks in a single-line input.
+fn paste_text(next: &mut TextInputModel, mode: InputMode, clipboard: &TextClipboard) {
+    if let Some(read) = &clipboard.read {
+        let text = read();
+        next.replace_selection(&if mode.multiline {
+            text
+        } else {
+            text.replace(['\n', '\r'], "")
+        });
+    }
+}
+
 /// Applies one key press to `next`; returns whether the key was an editing/navigation binding.
 fn apply_key(
     next: &mut TextInputModel,
@@ -590,28 +630,8 @@ fn apply_key(
             extend,
             mode.password,
         ),
-        LogicalKey::Named(NamedKey::Home) => {
-            next.cursor = if ctrl {
-                0
-            } else {
-                next.text[..next.cursor].rfind('\n').map_or(0, |i| i + 1)
-            };
-            if !extend {
-                next.anchor = next.cursor;
-            }
-        }
-        LogicalKey::Named(NamedKey::End) => {
-            next.cursor = if ctrl {
-                next.text.len()
-            } else {
-                next.text[next.cursor..]
-                    .find('\n')
-                    .map_or(next.text.len(), |i| next.cursor + i)
-            };
-            if !extend {
-                next.anchor = next.cursor;
-            }
-        }
+        LogicalKey::Named(NamedKey::Home) => move_to_edge(next, false, ctrl, extend),
+        LogicalKey::Named(NamedKey::End) => move_to_edge(next, true, ctrl, extend),
         LogicalKey::Named(NamedKey::Backspace) if !mode.read_only => next.backspace(),
         LogicalKey::Named(NamedKey::Delete) if !mode.read_only => next.delete_forward(),
         LogicalKey::Named(NamedKey::Enter) if mode.multiline && !mode.read_only => {
@@ -631,24 +651,10 @@ fn apply_key(
         LogicalKey::Character(k)
             if ctrl && (k.eq_ignore_ascii_case("c") || k.eq_ignore_ascii_case("x")) =>
         {
-            if !mode.password {
-                if let Some(write) = &clipboard.write {
-                    write(next.text[next.selection()].to_owned());
-                }
-                if k.eq_ignore_ascii_case("x") && !mode.read_only {
-                    next.replace_selection("");
-                }
-            }
+            copy_or_cut(next, k.eq_ignore_ascii_case("x"), mode, clipboard)
         }
         LogicalKey::Character(k) if ctrl && k.eq_ignore_ascii_case("v") && !mode.read_only => {
-            if let Some(read) = &clipboard.read {
-                let text = read();
-                next.replace_selection(&if mode.multiline {
-                    text
-                } else {
-                    text.replace(['\n', '\r'], "")
-                });
-            }
+            paste_text(next, mode, clipboard)
         }
         _ => handled = false,
     }
