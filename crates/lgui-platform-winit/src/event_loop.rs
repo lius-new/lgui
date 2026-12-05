@@ -182,6 +182,74 @@ impl ApplicationHandler<WinitUserEvent> for WinitHost {
     fn exiting(&mut self, _event_loop: &ActiveEventLoop) {}
 }
 
+/// Builds the native window attributes for `options`. Also returns whether the window uses an
+/// outer resize frame and whether its initial mode must be applied after creation.
+fn window_attributes(options: &WindowOptions, scale: UiScale) -> (WindowAttributes, bool, bool) {
+    let physical = scale.physical_size(options.size);
+    let mut attributes = WindowAttributes::default()
+        .with_title(options.title.clone())
+        .with_visible(false)
+        .with_resizable(options.resizable)
+        .with_decorations(options.native_titlebar)
+        .with_transparent(options.transparent)
+        .with_window_level(if options.topmost {
+            WindowLevel::AlwaysOnTop
+        } else {
+            WindowLevel::Normal
+        })
+        .with_inner_size(WinitPhysicalSize::new(
+            physical.width.max(1) as u32,
+            physical.height.max(1) as u32,
+        ));
+    if let Some(minimum) = options.minimum_size {
+        let minimum = scale.physical_size(minimum);
+        attributes = attributes.with_min_inner_size(WinitPhysicalSize::new(
+            minimum.width.max(1) as u32,
+            minimum.height.max(1) as u32,
+        ));
+    }
+    if let Some(maximum) = options.maximum_size {
+        let maximum = scale.physical_size(maximum);
+        attributes = attributes.with_max_inner_size(WinitPhysicalSize::new(
+            maximum.width.max(1) as u32,
+            maximum.height.max(1) as u32,
+        ));
+    }
+    #[cfg(target_os = "windows")]
+    let outer_resize_frame = !options.native_titlebar && options.resizable;
+    #[cfg(not(target_os = "windows"))]
+    let outer_resize_frame = false;
+    let defer_initial_mode = outer_resize_frame && options.mode != WindowMode::Windowed;
+    if options.mode == WindowMode::Fullscreen && !defer_initial_mode {
+        attributes = attributes.with_fullscreen(Some(Fullscreen::Borderless(None)));
+    } else if options.mode == WindowMode::Maximized && !defer_initial_mode {
+        attributes = attributes.with_maximized(true);
+    }
+    if let WindowPosition::Absolute { x, y } = options.position {
+        attributes = attributes.with_position(PhysicalPosition::new(x, y));
+    }
+    if let Some(winit_options) = options.platform_options::<WinitWindowOptions>() {
+        attributes = attributes.with_window_icon(winit_options.window_icon.clone());
+        #[cfg(target_os = "windows")]
+        {
+            attributes = attributes.with_taskbar_icon(winit_options.taskbar_icon.clone());
+            if let Some(enabled) = winit_options.drag_and_drop {
+                attributes = attributes.with_drag_and_drop(enabled);
+            }
+        }
+    }
+    #[cfg(target_os = "windows")]
+    {
+        attributes = super::winit_windows::with_corner_radius(
+            attributes,
+            options.corner_radius,
+            options.mode,
+            outer_resize_frame,
+        );
+    }
+    (attributes, outer_resize_frame, defer_initial_mode)
+}
+
 impl WinitHost {
     fn create_window(
         &mut self,
@@ -199,68 +267,8 @@ impl WinitHost {
         }
 
         let scale = initial_scale(event_loop, &options);
-        let physical = scale.physical_size(options.size);
-        let mut attributes = WindowAttributes::default()
-            .with_title(options.title.clone())
-            .with_visible(false)
-            .with_resizable(options.resizable)
-            .with_decorations(options.native_titlebar)
-            .with_transparent(options.transparent)
-            .with_window_level(if options.topmost {
-                WindowLevel::AlwaysOnTop
-            } else {
-                WindowLevel::Normal
-            })
-            .with_inner_size(WinitPhysicalSize::new(
-                physical.width.max(1) as u32,
-                physical.height.max(1) as u32,
-            ));
-        if let Some(minimum) = options.minimum_size {
-            let minimum = scale.physical_size(minimum);
-            attributes = attributes.with_min_inner_size(WinitPhysicalSize::new(
-                minimum.width.max(1) as u32,
-                minimum.height.max(1) as u32,
-            ));
-        }
-        if let Some(maximum) = options.maximum_size {
-            let maximum = scale.physical_size(maximum);
-            attributes = attributes.with_max_inner_size(WinitPhysicalSize::new(
-                maximum.width.max(1) as u32,
-                maximum.height.max(1) as u32,
-            ));
-        }
-        #[cfg(target_os = "windows")]
-        let outer_resize_frame = !options.native_titlebar && options.resizable;
-        #[cfg(not(target_os = "windows"))]
-        let outer_resize_frame = false;
-        let defer_initial_mode = outer_resize_frame && options.mode != WindowMode::Windowed;
-        if options.mode == WindowMode::Fullscreen && !defer_initial_mode {
-            attributes = attributes.with_fullscreen(Some(Fullscreen::Borderless(None)));
-        } else if options.mode == WindowMode::Maximized && !defer_initial_mode {
-            attributes = attributes.with_maximized(true);
-        }
-        if let WindowPosition::Absolute { x, y } = options.position {
-            attributes = attributes.with_position(PhysicalPosition::new(x, y));
-        }
-        if let Some(winit_options) = options.platform_options::<WinitWindowOptions>() {
-            attributes = attributes.with_window_icon(winit_options.window_icon.clone());
-            #[cfg(target_os = "windows")]
-            {
-                attributes = attributes.with_taskbar_icon(winit_options.taskbar_icon.clone());
-                if let Some(enabled) = winit_options.drag_and_drop {
-                    attributes = attributes.with_drag_and_drop(enabled);
-                }
-            }
-        }
-        #[cfg(target_os = "windows")]
-        {
-            attributes = super::winit_windows::with_corner_radius(
-                attributes,
-                options.corner_radius,
-                options.mode,
-                outer_resize_frame,
-            );
-        }
+        let (mut attributes, outer_resize_frame, defer_initial_mode) =
+            window_attributes(&options, scale);
 
         let owner_window = options
             .owner

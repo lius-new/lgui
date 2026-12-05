@@ -190,117 +190,7 @@ impl WinitSkiaRenderer {
             #[cfg(feature = "renderer-skia")]
             Self::Software {
                 surface, renderer, ..
-            } => {
-                renderer.set_text_rendering(_frame.text_rendering());
-                #[cfg(target_os = "windows")]
-                if renderer.is_opaque() && strip_presenting() {
-                    return strip_present(surface.window(), renderer, _scene, _frame);
-                }
-                let direct = cfg!(target_os = "windows") && renderer.is_opaque();
-                let draw_started = Instant::now();
-                if !direct {
-                    renderer.draw(_scene, _frame).map_err(|error| {
-                        WinitRenderError::new(
-                            lgui_render_api::RenderErrorStage::Draw,
-                            "skia_software_draw",
-                            error,
-                        )
-                    })?;
-                }
-                let mut draw_ms = draw_started.elapsed().as_secs_f32() * 1_000.0;
-                let acquire_started = Instant::now();
-                let (width, height) = (_frame.viewport().width(), _frame.viewport().height());
-                surface
-                    .resize(
-                        NonZeroU32::new(width.max(1) as u32).unwrap(),
-                        NonZeroU32::new(height.max(1) as u32).unwrap(),
-                    )
-                    .map_err(|error| {
-                        WinitRenderError::new(
-                            lgui_render_api::RenderErrorStage::Prepare,
-                            "softbuffer_resize",
-                            error.to_string(),
-                        )
-                    })?;
-                let mut buffer = surface.buffer_mut().map_err(|error| {
-                    WinitRenderError::new(
-                        lgui_render_api::RenderErrorStage::Prepare,
-                        "softbuffer_buffer",
-                        error.to_string(),
-                    )
-                })?;
-                let acquire_ms = acquire_started.elapsed().as_secs_f32() * 1_000.0;
-                if direct {
-                    // Windows' retained DIB uses little-endian BGRA bytes.
-                    // A new buffer needs full coverage, even for partial damage.
-                    let draw_started = Instant::now();
-                    let frame = FrameInfo::new(
-                        _frame.viewport(),
-                        _frame.damage(),
-                        _frame.scale(),
-                        _frame.reason(),
-                        _frame.is_full_redraw() || buffer.age() != 1,
-                    )
-                    .with_text_rendering(_frame.text_rendering());
-                    renderer
-                        .draw_into_bgra(_scene, &frame, bytemuck::cast_slice_mut(&mut buffer))
-                        .map_err(|error| {
-                            WinitRenderError::new(
-                                lgui_render_api::RenderErrorStage::Draw,
-                                "skia_software_draw",
-                                error,
-                            )
-                        })?;
-                    // Softbuffer requires a zero high byte; opaque Skia ignores it.
-                    for pixel in buffer.iter_mut() {
-                        *pixel &= 0x00ff_ffff;
-                    }
-                    draw_ms = draw_started.elapsed().as_secs_f32() * 1_000.0;
-                } else {
-                    // Transparent targets retain premultiplied alpha in their
-                    // owned surface. Other platforms keep their existing path.
-                    for (destination, source) in
-                        buffer.iter_mut().zip(renderer.pixels().chunks_exact(4))
-                    {
-                        *destination = ((source[2] as u32) << 16)
-                            | ((source[1] as u32) << 8)
-                            | source[0] as u32;
-                    }
-                }
-                let full_damage = [_frame.viewport()];
-                let effective_damage = if renderer.painted_full_frame() {
-                    &full_damage[..]
-                } else {
-                    _damage
-                };
-                let damage = effective_damage
-                    .iter()
-                    .filter_map(|rect| {
-                        Some(softbuffer::Rect {
-                            x: rect.left.max(0) as u32,
-                            y: rect.top.max(0) as u32,
-                            width: NonZeroU32::new(rect.width().max(0) as u32)?,
-                            height: NonZeroU32::new(rect.height().max(0) as u32)?,
-                        })
-                    })
-                    .collect::<Vec<_>>();
-                let present_started = Instant::now();
-                buffer.present_with_damage(&damage).map_err(|error| {
-                    WinitRenderError::new(
-                        lgui_render_api::RenderErrorStage::Present,
-                        "softbuffer_present",
-                        error.to_string(),
-                    )
-                })?;
-                #[cfg(target_os = "windows")]
-                super::winit_windows::flush_gdi();
-                Ok(WinitFrameTimings {
-                    acquire_ms,
-                    draw_ms,
-                    flush_ms: 0.0,
-                    present_ms: present_started.elapsed().as_secs_f32() * 1_000.0,
-                })
-            }
+            } => present_software(surface, renderer, _scene, _frame, _damage),
             #[cfg(feature = "renderer-skia-gl")]
             Self::OpenGl(renderer) => renderer.draw_scene(_scene, _frame).map_err(|error| {
                 WinitRenderError::new(
@@ -604,6 +494,123 @@ pub(super) fn create_renderer(
 fn strip_presenting() -> bool {
     static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ENABLED.get_or_init(|| std::env::var_os("LGUI_STRIP_PRESENT").is_none_or(|value| value != "0"))
+}
+
+/// Draws with the software rasterizer and presents through softbuffer.
+#[cfg(feature = "renderer-skia")]
+fn present_software(
+    surface: &mut SoftSurface<OwnedDisplayHandle, Arc<Window>>,
+    renderer: &mut SkiaSoftwareSurface,
+    _scene: &lgui_core::core::Scene,
+    _frame: &FrameInfo<'_>,
+    _damage: &[PhysicalRect],
+) -> Result<WinitFrameTimings, WinitRenderError> {
+    renderer.set_text_rendering(_frame.text_rendering());
+    #[cfg(target_os = "windows")]
+    if renderer.is_opaque() && strip_presenting() {
+        return strip_present(surface.window(), renderer, _scene, _frame);
+    }
+    let direct = cfg!(target_os = "windows") && renderer.is_opaque();
+    let draw_started = Instant::now();
+    if !direct {
+        renderer.draw(_scene, _frame).map_err(|error| {
+            WinitRenderError::new(
+                lgui_render_api::RenderErrorStage::Draw,
+                "skia_software_draw",
+                error,
+            )
+        })?;
+    }
+    let mut draw_ms = draw_started.elapsed().as_secs_f32() * 1_000.0;
+    let acquire_started = Instant::now();
+    let (width, height) = (_frame.viewport().width(), _frame.viewport().height());
+    surface
+        .resize(
+            NonZeroU32::new(width.max(1) as u32).unwrap(),
+            NonZeroU32::new(height.max(1) as u32).unwrap(),
+        )
+        .map_err(|error| {
+            WinitRenderError::new(
+                lgui_render_api::RenderErrorStage::Prepare,
+                "softbuffer_resize",
+                error.to_string(),
+            )
+        })?;
+    let mut buffer = surface.buffer_mut().map_err(|error| {
+        WinitRenderError::new(
+            lgui_render_api::RenderErrorStage::Prepare,
+            "softbuffer_buffer",
+            error.to_string(),
+        )
+    })?;
+    let acquire_ms = acquire_started.elapsed().as_secs_f32() * 1_000.0;
+    if direct {
+        // Windows' retained DIB uses little-endian BGRA bytes.
+        // A new buffer needs full coverage, even for partial damage.
+        let draw_started = Instant::now();
+        let frame = FrameInfo::new(
+            _frame.viewport(),
+            _frame.damage(),
+            _frame.scale(),
+            _frame.reason(),
+            _frame.is_full_redraw() || buffer.age() != 1,
+        )
+        .with_text_rendering(_frame.text_rendering());
+        renderer
+            .draw_into_bgra(_scene, &frame, bytemuck::cast_slice_mut(&mut buffer))
+            .map_err(|error| {
+                WinitRenderError::new(
+                    lgui_render_api::RenderErrorStage::Draw,
+                    "skia_software_draw",
+                    error,
+                )
+            })?;
+        // Softbuffer requires a zero high byte; opaque Skia ignores it.
+        for pixel in buffer.iter_mut() {
+            *pixel &= 0x00ff_ffff;
+        }
+        draw_ms = draw_started.elapsed().as_secs_f32() * 1_000.0;
+    } else {
+        // Transparent targets retain premultiplied alpha in their
+        // owned surface. Other platforms keep their existing path.
+        for (destination, source) in buffer.iter_mut().zip(renderer.pixels().chunks_exact(4)) {
+            *destination =
+                ((source[2] as u32) << 16) | ((source[1] as u32) << 8) | source[0] as u32;
+        }
+    }
+    let full_damage = [_frame.viewport()];
+    let effective_damage = if renderer.painted_full_frame() {
+        &full_damage[..]
+    } else {
+        _damage
+    };
+    let damage = effective_damage
+        .iter()
+        .filter_map(|rect| {
+            Some(softbuffer::Rect {
+                x: rect.left.max(0) as u32,
+                y: rect.top.max(0) as u32,
+                width: NonZeroU32::new(rect.width().max(0) as u32)?,
+                height: NonZeroU32::new(rect.height().max(0) as u32)?,
+            })
+        })
+        .collect::<Vec<_>>();
+    let present_started = Instant::now();
+    buffer.present_with_damage(&damage).map_err(|error| {
+        WinitRenderError::new(
+            lgui_render_api::RenderErrorStage::Present,
+            "softbuffer_present",
+            error.to_string(),
+        )
+    })?;
+    #[cfg(target_os = "windows")]
+    super::winit_windows::flush_gdi();
+    Ok(WinitFrameTimings {
+        acquire_ms,
+        draw_ms,
+        flush_ms: 0.0,
+        present_ms: present_started.elapsed().as_secs_f32() * 1_000.0,
+    })
 }
 
 #[cfg(all(feature = "renderer-skia", target_os = "windows"))]
