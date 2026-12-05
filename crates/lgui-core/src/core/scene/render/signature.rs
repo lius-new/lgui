@@ -8,9 +8,31 @@ pub(super) fn command_signature(commands: &[ScenePrimitive]) -> u64 {
     hasher.finish()
 }
 
-/// One arm per `ScenePrimitive` variant, each hashing that variant's fields. The function is long
-/// by variant count only; keep new arms short and add helpers for shared field groups.
+/// Hashes one primitive by delegating each variant family to its own function.
 pub(super) fn command_signature_part(command: &ScenePrimitive, hasher: &mut DefaultHasher) {
+    match command {
+        ScenePrimitive::Rect { .. }
+        | ScenePrimitive::Ellipse { .. }
+        | ScenePrimitive::Text { .. }
+        | ScenePrimitive::Custom { .. }
+        | ScenePrimitive::Line { .. } => signature_shape(command, hasher),
+        ScenePrimitive::Path { .. }
+        | ScenePrimitive::Image { .. }
+        | ScenePrimitive::Icon { .. }
+        | ScenePrimitive::Glow { .. } => signature_media(command, hasher),
+        ScenePrimitive::BackdropBlur { .. }
+        | ScenePrimitive::BackdropBlurPath { .. }
+        | ScenePrimitive::ContentBlur { .. }
+        | ScenePrimitive::Overlay { .. }
+        | ScenePrimitive::CompositingLayer { .. } => signature_effect(command, hasher),
+        ScenePrimitive::StaticLayer { .. }
+        | ScenePrimitive::ScrollRaster { .. }
+        | ScenePrimitive::Clip { .. }
+        | ScenePrimitive::ClipPath { .. } => signature_container(command, hasher),
+    }
+}
+
+fn signature_shape(command: &ScenePrimitive, hasher: &mut DefaultHasher) {
     match command {
         ScenePrimitive::Rect {
             id,
@@ -78,6 +100,12 @@ pub(super) fn command_signature_part(command: &ScenePrimitive, hasher: &mut Defa
             hash_stroke(stroke, hasher);
             phase.hash(hasher);
         }
+        _ => unreachable!("dispatched by command_signature_part"),
+    }
+}
+
+fn signature_media(command: &ScenePrimitive, hasher: &mut DefaultHasher) {
+    match command {
         ScenePrimitive::Path {
             id,
             rect,
@@ -144,6 +172,12 @@ pub(super) fn command_signature_part(command: &ScenePrimitive, hasher: &mut Defa
             alpha.hash(hasher);
             phase.hash(hasher);
         }
+        _ => unreachable!("dispatched by command_signature_part"),
+    }
+}
+
+fn signature_effect(command: &ScenePrimitive, hasher: &mut DefaultHasher) {
+    match command {
         ScenePrimitive::BackdropBlur {
             id,
             rect,
@@ -212,6 +246,12 @@ pub(super) fn command_signature_part(command: &ScenePrimitive, hasher: &mut Defa
             content_signature.hash(hasher);
             phase.hash(hasher);
         }
+        _ => unreachable!("dispatched by command_signature_part"),
+    }
+}
+
+fn signature_container(command: &ScenePrimitive, hasher: &mut DefaultHasher) {
+    match command {
         ScenePrimitive::StaticLayer {
             id,
             rect,
@@ -273,6 +313,7 @@ pub(super) fn command_signature_part(command: &ScenePrimitive, hasher: &mut Defa
             child_signature.hash(hasher);
             phase.hash(hasher);
         }
+        _ => unreachable!("dispatched by command_signature_part"),
     }
 }
 

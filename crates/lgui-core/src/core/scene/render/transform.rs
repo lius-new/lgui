@@ -44,13 +44,44 @@ pub(super) fn translate_command(command: &ScenePrimitive, dx: f32, dy: f32) -> S
     translate_command_with_policy(command, dx, dy, NestedStaticLayerPolicy::Translate)
 }
 
-/// One arm per `ScenePrimitive` variant that rebuilds the primitive with translated geometry.
-/// Long by variant count only; keep new arms short.
+/// Rebuilds a primitive with translated geometry by delegating each variant family.
 fn translate_command_with_policy(
     command: &ScenePrimitive,
     dx: f32,
     dy: f32,
     nested_static_layer: NestedStaticLayerPolicy,
+) -> ScenePrimitive {
+    match command {
+        ScenePrimitive::Rect { .. }
+        | ScenePrimitive::Ellipse { .. }
+        | ScenePrimitive::Text { .. }
+        | ScenePrimitive::Custom { .. }
+        | ScenePrimitive::Line { .. } => translate_shape(command, dx, dy, nested_static_layer),
+        ScenePrimitive::Path { .. }
+        | ScenePrimitive::Image { .. }
+        | ScenePrimitive::Icon { .. }
+        | ScenePrimitive::Glow { .. } => translate_media(command, dx, dy, nested_static_layer),
+        ScenePrimitive::BackdropBlur { .. }
+        | ScenePrimitive::BackdropBlurPath { .. }
+        | ScenePrimitive::ContentBlur { .. }
+        | ScenePrimitive::Overlay { .. }
+        | ScenePrimitive::CompositingLayer { .. } => {
+            translate_effect(command, dx, dy, nested_static_layer)
+        }
+        ScenePrimitive::StaticLayer { .. }
+        | ScenePrimitive::ScrollRaster { .. }
+        | ScenePrimitive::Clip { .. }
+        | ScenePrimitive::ClipPath { .. } => {
+            translate_container(command, dx, dy, nested_static_layer)
+        }
+    }
+}
+
+fn translate_shape(
+    command: &ScenePrimitive,
+    dx: f32,
+    dy: f32,
+    _nested_static_layer: NestedStaticLayerPolicy,
 ) -> ScenePrimitive {
     let translate_rect = |rect: UiRect| rect.translate(dx, dy);
     let translate_point = |point: super::Point| super::Point::new(point.x + dx, point.y + dy);
@@ -116,6 +147,18 @@ fn translate_command_with_policy(
             stroke: *stroke,
             phase: *phase,
         },
+        _ => unreachable!("dispatched by translate_command_with_policy"),
+    }
+}
+
+fn translate_media(
+    command: &ScenePrimitive,
+    dx: f32,
+    dy: f32,
+    _nested_static_layer: NestedStaticLayerPolicy,
+) -> ScenePrimitive {
+    let translate_rect = |rect: UiRect| rect.translate(dx, dy);
+    match command {
         ScenePrimitive::Path {
             id,
             rect,
@@ -172,6 +215,18 @@ fn translate_command_with_policy(
             alpha: *alpha,
             phase: *phase,
         },
+        _ => unreachable!("dispatched by translate_command_with_policy"),
+    }
+}
+
+fn translate_effect(
+    command: &ScenePrimitive,
+    dx: f32,
+    dy: f32,
+    nested_static_layer: NestedStaticLayerPolicy,
+) -> ScenePrimitive {
+    let translate_rect = |rect: UiRect| rect.translate(dx, dy);
+    match command {
         ScenePrimitive::BackdropBlur {
             id,
             rect,
@@ -237,6 +292,18 @@ fn translate_command_with_policy(
             content_signature: *content_signature,
             phase: *phase,
         },
+        _ => unreachable!("dispatched by translate_command_with_policy"),
+    }
+}
+
+fn translate_container(
+    command: &ScenePrimitive,
+    dx: f32,
+    dy: f32,
+    nested_static_layer: NestedStaticLayerPolicy,
+) -> ScenePrimitive {
+    let translate_rect = |rect: UiRect| rect.translate(dx, dy);
+    match command {
         ScenePrimitive::StaticLayer {
             id,
             rect,
@@ -300,6 +367,7 @@ fn translate_command_with_policy(
             child_signature: *child_signature,
             phase: *phase,
         },
+        _ => unreachable!("dispatched by translate_command_with_policy"),
     }
 }
 
