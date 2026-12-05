@@ -71,6 +71,16 @@ impl UiElement {
         Self::new(id, UiNodeKind::Group, rect)
     }
 
+    /// A group whose children are built around the origin and placed at `rect`'s corner.
+    pub fn local_space(id: UiId, rect: UiRect) -> Self {
+        // Painting moves the children of a clip node by its content offset, which is what
+        // places them; the clip itself is wide enough to leave what sticks out of `rect`.
+        let mut element = Self::clip(id, rect.inflate(64.0, 64.0), rect.left, rect.top);
+        element.node = element.node.local_space(rect.left, rect.top);
+        element.node.layout_rect = rect;
+        element
+    }
+
     pub fn panel(id: UiId, rect: UiRect, style: VisualStyle) -> Self {
         Self::new(id, UiNodeKind::Panel, rect).style(style)
     }

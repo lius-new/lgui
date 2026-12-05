@@ -221,6 +221,15 @@ impl SkiaSoftwareSurface {
         Ok(())
     }
 
+    /// Gives back the band buffer's memory beyond `keep_bytes`, after frames that were
+    /// painted in larger bands than usual.
+    pub fn release_band(&mut self, keep_bytes: usize) {
+        if self.band.capacity() > keep_bytes {
+            self.band.truncate(keep_bytes);
+            self.band.shrink_to(keep_bytes);
+        }
+    }
+
     pub fn pixels(&self) -> &[u8] {
         &self.pixels
     }

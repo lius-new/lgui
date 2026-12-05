@@ -148,7 +148,8 @@ impl WinitWindow {
             }
             WindowEvent::Resized(_) => {
                 self.full_redraw = true;
-                self.session.invalidate_all();
+                // `prepare_render` marks the components the new size reaches.
+                self.session.invalidate_frame();
                 self.window.request_redraw();
                 self.sync_mode_after_resize();
             }

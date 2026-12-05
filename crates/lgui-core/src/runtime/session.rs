@@ -79,10 +79,22 @@ impl UiSession {
         self.layout.set_viewport(viewport);
         let context = (viewport, scale);
         if self.render_context != Some(context) {
-            self.runtime.invalidate_all_components();
+            // A new size reaches components through what they read of it and through props.
+            // Another scale changes how everything measures, so everything runs again.
+            match self.render_context {
+                Some((_, previous_scale)) if previous_scale == scale => {
+                    self.runtime.component_tree().mark_viewport_dependents_dirty()
+                }
+                _ => self.runtime.invalidate_all_components(),
+            }
             self.render_context = Some(context);
-            self.invalidate_all();
+            self.invalidations.invalidate_all();
         }
+    }
+
+    /// Repaints everything without running the components again.
+    pub fn invalidate_frame(&mut self) {
+        self.invalidations.invalidate_all();
     }
 
     pub fn replace_tree(&mut self, tree: HostTree) {

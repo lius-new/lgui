@@ -135,6 +135,7 @@ impl ComponentTree {
                 node.committed
                     && !node.dirty
                     && !node.descendant_dirty
+                    && !node.stale
                     && node.output.is_some()
                     && node
                         .props
@@ -212,6 +213,63 @@ impl ComponentTree {
         true
     }
 
+    /// Remembers that `id` rendered something that depends on the size of the viewport.
+    pub fn note_viewport_dependent(&self, id: ComponentId) {
+        self.viewport_dependents.borrow_mut().insert(id);
+    }
+
+    /// Marks what the viewport's size affects, instead of every component: those that
+    /// read it, and the roots, which hand it down as props.
+    pub fn mark_viewport_dependents_dirty(&self) {
+        let dependents: Vec<ComponentId> = self.viewport_dependents.borrow().iter().copied().collect();
+        let roots: Vec<ComponentId> = self
+            .slots
+            .borrow()
+            .iter()
+            .enumerate()
+            .filter_map(|(index, slot)| {
+                slot.node
+                    .as_ref()
+                    .filter(|node| node.parent.is_none())
+                    .map(|_| ComponentId {
+                        index: index as u32,
+                        generation: slot.generation,
+                    })
+            })
+            .collect();
+        let mut alive = HashSet::new();
+        for id in dependents.into_iter().chain(roots) {
+            if self.mark_stale(id) {
+                alive.insert(id);
+            }
+        }
+        self.viewport_dependents
+            .borrow_mut()
+            .retain(|id| alive.contains(id));
+    }
+
+    /// Like `mark_dirty`, but the components below `id` may still be reused.
+    fn mark_stale(&self, id: ComponentId) -> bool {
+        let mut slots = self.slots.borrow_mut();
+        let Some(node) = slots
+            .get_mut(id.index as usize)
+            .filter(|slot| slot.generation == id.generation)
+            .and_then(|slot| slot.node.as_mut())
+        else {
+            return false;
+        };
+        node.stale = true;
+        let mut parent = node.parent;
+        self.dirty.borrow_mut().insert(id);
+        while let Some(parent_id) = parent {
+            let parent_node = node_mut(&mut slots, parent_id);
+            parent_node.descendant_dirty = true;
+            self.dirty.borrow_mut().insert(parent_id);
+            parent = parent_node.parent;
+        }
+        true
+    }
+
     pub fn mark_all_dirty(&self) {
         let mut slots = self.slots.borrow_mut();
         let mut dirty = self.dirty.borrow_mut();
@@ -258,6 +316,7 @@ impl ComponentTree {
                     node.committed = true;
                     node.dirty = false;
                     node.descendant_dirty = false;
+                    node.stale = false;
                     dirty.remove(&node.id);
                 }
             }

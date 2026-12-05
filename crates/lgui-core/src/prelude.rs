@@ -11,7 +11,7 @@ pub use crate::core::{
     ImageDecodePolicy, ImageRequest, ImageSampling, Justify, LayoutSpec, Overflow, Position,
     RenderCx, RootComponent, ShadowStyle, Size, SizeConstraints, State, StateSetter, Stroke,
     TextAlign, TextStyle, TextWrap, UiAsyncContext, UiEventContext, UiRect, Visibility,
-    VisualStyle, async_handler, async_handler_with, component, context_provider, group,
+    VisualStyle, async_handler, async_handler_with, component, context_provider, group, local_space_component,
 };
 pub use crate::events::{
     AsyncEventHandler, Event, EventFuture, EventKey, EventSubscription, InvalidEventKey, emit,

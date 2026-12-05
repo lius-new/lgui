@@ -20,12 +20,17 @@ impl HostTree {
                     if n.hit_rect.translate(off.0, off.1).contains(pointer.point) {
                         return None;
                     }
+                    let space_origin = self.local_space_origin(n);
+                    let mut pointer = *pointer;
+                    pointer.point.x -= space_origin.0;
+                    pointer.point.y -= space_origin.1;
                     Some(UiHandlerEvent {
                         target: n.id.clone(),
                         payload: UiEventPayload::OutsidePointer {
-                            pointer: *pointer,
+                            pointer,
                             button: *button,
                         },
+                        space_origin,
                         capture_handlers: n
                             .input_event_handlers
                             .iter()

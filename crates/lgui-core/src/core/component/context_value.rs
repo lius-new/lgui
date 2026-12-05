@@ -386,6 +386,11 @@ impl Drop for CurrentContextGuard {
     }
 }
 
+/// The component whose render is running, if one is.
+pub(crate) fn current_consumer() -> Option<ComponentId> {
+    CURRENT_CONTEXT.with(|stack| stack.borrow().last().map(|current| current.consumer))
+}
+
 pub(crate) fn stage_current_listener<D, F, R>(deps: D, effect: F)
 where
     D: Clone + PartialEq + 'static,

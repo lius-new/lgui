@@ -28,7 +28,7 @@ impl HostRuntime {
                 tree.is_visible(&node.id) && !tree.is_interactive(&node.id);
             // Only the change test needs the previous value, so a fingerprint is kept instead of
             // a second copy of every node's semantics.
-            let fingerprint = fingerprint(&semantic);
+            let fingerprint = semantic.fingerprint();
             if full || self.semantics.get(&node.id) != Some(&fingerprint) {
                 nodes.push(semantic);
             }
@@ -43,11 +43,3 @@ impl HostRuntime {
     }
 }
 
-/// A 64-bit fingerprint of a semantic node: equal nodes have equal fingerprints, and a different
-/// node differs unless two 64-bit hashes collide.
-fn fingerprint(node: &SemanticNode) -> u64 {
-    use std::hash::{Hash, Hasher};
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    format!("{node:?}").hash(&mut hasher);
-    hasher.finish()
-}

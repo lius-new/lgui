@@ -106,6 +106,9 @@ impl<'a, 'ctx> RenderCx<'a, 'ctx> {
     }
 
     pub fn viewport(&self) -> super::UiRect {
+        self.context
+            .component_tree()
+            .note_viewport_dependent(self.component_id);
         self.context.viewport()
     }
 

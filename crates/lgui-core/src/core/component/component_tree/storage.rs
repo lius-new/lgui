@@ -39,6 +39,9 @@ pub(super) struct ComponentNode {
     pub(super) seen: bool,
     pub(super) dirty: bool,
     pub(super) descendant_dirty: bool,
+    /// Has to render again, but unlike `dirty` leaves the components below it alone: what
+    /// it read changed, not something its children could have read through it.
+    pub(super) stale: bool,
 }
 
 pub(super) struct ComponentSlot {
@@ -66,6 +69,9 @@ pub struct ComponentTree {
     pub(super) render_replacements: RefCell<Vec<(ComponentIdentity, ComponentId)>>,
     pub(super) render_dirty: RefCell<Option<HashSet<ComponentId>>>,
     pub(super) render_dirty_flags: RefCell<HashMap<ComponentId, (bool, bool)>>,
+    /// Components that read the viewport while they rendered: the only ones a resize of the
+    /// window has to run again, besides the roots and those whose props change.
+    pub(super) viewport_dependents: RefCell<HashSet<ComponentId>>,
 }
 
 impl ComponentTree {
@@ -78,6 +84,7 @@ impl ComponentTree {
         self.render_replacements.borrow_mut().clear();
         self.render_dirty.borrow_mut().take();
         self.render_dirty_flags.borrow_mut().clear();
+        self.viewport_dependents.borrow_mut().clear();
         self.render_active.set(false);
         self.metrics.set(ComponentRuntimeMetrics::default());
     }
@@ -159,6 +166,7 @@ impl ComponentTree {
             seen: true,
             dirty: true,
             descendant_dirty: false,
+            stale: false,
         });
         self.dirty.borrow_mut().insert(id);
         id

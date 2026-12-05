@@ -7,6 +7,27 @@ pub fn group(rect: UiRect) -> Element {
     })
 }
 
+/// Builds `render` in coordinates of its own, with the corner of `rect` as the origin and
+/// `rect`'s size as the only prop, and places the result at `rect`. Moving the rectangle
+/// without resizing it reuses what was built; handlers inside see pointer points relative
+/// to the corner, like the rectangles they were built with.
+#[track_caller]
+pub fn local_space_component<F>(rect: UiRect, render: F) -> Element
+where
+    F: for<'a, 'ctx> FnOnce(&mut RenderCx<'a, 'ctx>, UiRect) -> Element + 'static,
+{
+    let size = (rect.width().to_bits(), rect.height().to_bits());
+    Element::new(move |cx: ElementRenderCx<'_, '_, '_>| {
+        UiElement::local_space(cx.id, rect).children(cx.children)
+    })
+    .child(component(size, move |cx, &(width, height)| {
+        render(
+            cx,
+            UiRect::new(0.0, 0.0, f32::from_bits(width), f32::from_bits(height)),
+        )
+    }))
+}
+
 pub fn compositing_layer(rect: UiRect, spec: CompositingLayerSpec) -> Element {
     Element::new(move |cx: ElementRenderCx<'_, '_, '_>| {
         UiElement::compositing_layer(cx.id, rect, spec).children(cx.children)

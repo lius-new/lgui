@@ -93,6 +93,7 @@ pub fn dispatch_event_handlers(
     window: &WindowId,
 ) -> UiEventContext {
     let mut context = UiEventContext::new(application.clone(), window.clone());
+    context.set_space_origin(event.space_origin);
     for handler in &event.capture_handlers {
         handler(&mut context, &event.payload);
         if context.propagation_stopped() {

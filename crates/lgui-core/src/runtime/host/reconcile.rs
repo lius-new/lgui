@@ -88,6 +88,7 @@ pub(super) fn paint_props_changed(previous: &UiNode, next: &UiNode) -> bool {
         || previous.scroll_raster != next.scroll_raster
         || previous.clip_rect != next.clip_rect
         || previous.content_offset != next.content_offset
+        || previous.local_space != next.local_space
         || previous.text != next.text
         || previous.text_style != next.text_style
         || previous.display_text != next.display_text

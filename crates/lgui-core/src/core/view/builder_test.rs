@@ -660,3 +660,127 @@ fn panicking_render_keeps_retained_tree_and_does_not_run_staged_effects() {
     runtime.run_effects();
     assert_eq!(effect_runs.load(Ordering::SeqCst), 1);
 }
+
+struct LocalSpaceRoot {
+    rect: UiRect,
+    executions: Arc<AtomicUsize>,
+}
+
+impl RootComponent for LocalSpaceRoot {
+    fn render_root(self, _cx: &mut RenderCx<'_, '_>) -> crate::core::Element {
+        let executions = self.executions;
+        group(UiRect::new(0.0, 0.0, 300.0, 200.0)).child(crate::core::local_space_component(
+            self.rect,
+            move |_cx, local| {
+                executions.fetch_add(1, Ordering::SeqCst);
+                crate::core::Element::new(move |cx: crate::core::ElementRenderCx<'_, '_, '_>| {
+                    UiElement::panel(
+                        cx.id,
+                        local,
+                        crate::core::VisualStyle::filled(crate::core::Color::WHITE),
+                    )
+                })
+                .on_pointer_down(|_cx, _pointer| {})
+            },
+        ))
+    }
+}
+
+fn painted_rects(commands: &[crate::core::ScenePrimitive], out: &mut Vec<UiRect>) {
+    for command in commands {
+        match command {
+            crate::core::ScenePrimitive::Clip { commands, .. } => painted_rects(commands, out),
+            crate::core::ScenePrimitive::Rect { rect, .. } => out.push(*rect),
+            _ => {}
+        }
+    }
+}
+
+#[test]
+fn local_space_paints_where_it_is_placed_and_reuses_its_content_when_moved() {
+    let runtime = UiRuntime::new();
+    let executions = Arc::new(AtomicUsize::new(0));
+    let mount = |tree: HostTree, rect: UiRect| {
+        let interaction = runtime.interaction_state();
+        let mut builder = HostTreeBuilder::from_retained(tree);
+        builder.mount(
+            LocalSpaceRoot {
+                rect,
+                executions: Arc::clone(&executions),
+            },
+            UiRect::new(0.0, 0.0, 300.0, 200.0),
+            &interaction,
+            runtime.animations(),
+            runtime.component_states(),
+            runtime.component_tree(),
+            runtime.contexts(),
+            runtime.hook_states(),
+            runtime.hook_updates(),
+            runtime.task_spawner(),
+            runtime.effects(),
+            UiScale::ONE,
+        );
+        builder.finish()
+    };
+    let first = UiRect::new(100.0, 50.0, 130.0, 70.0);
+    let tree = mount(HostTree::new(), first);
+    let mut painted = Vec::new();
+    painted_rects(tree.scene().commands(), &mut painted);
+    assert_eq!(painted, vec![first]);
+
+    let moved = UiRect::new(20.0, 90.0, 50.0, 110.0);
+    let tree = mount(tree, moved);
+    let mut painted = Vec::new();
+    painted_rects(tree.scene().commands(), &mut painted);
+    assert_eq!(painted, vec![moved]);
+    // Only the size is a prop, so moving the rectangle does not render the content again.
+    assert_eq!(executions.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn handlers_in_a_local_space_read_pointer_points_relative_to_its_origin() {
+    let runtime = UiRuntime::new();
+    let interaction = runtime.interaction_state();
+    let rect = UiRect::new(100.0, 50.0, 130.0, 70.0);
+    let mut builder = HostTreeBuilder::from_retained(HostTree::new());
+    builder.mount(
+        LocalSpaceRoot {
+            rect,
+            executions: Arc::new(AtomicUsize::new(0)),
+        },
+        UiRect::new(0.0, 0.0, 300.0, 200.0),
+        &interaction,
+        runtime.animations(),
+        runtime.component_states(),
+        runtime.component_tree(),
+        runtime.contexts(),
+        runtime.hook_states(),
+        runtime.hook_updates(),
+        runtime.task_spawner(),
+        runtime.effects(),
+        UiScale::ONE,
+    );
+    let tree = builder.finish();
+    let panel = tree
+        .nodes()
+        .iter()
+        .find(|node| node.kind == UiNodeKind::Panel)
+        .expect("the panel is mounted")
+        .id
+        .clone();
+    let pointer = crate::core::PointerData::mouse(crate::core::Point::new(110.0, 55.0));
+    let event = tree
+        .handler_event(
+            &panel,
+            crate::core::UiEventPayload::PointerDown {
+                pointer,
+                button: crate::core::PointerButton::Left,
+            },
+        )
+        .expect("the panel handles pointer down");
+    let crate::core::UiEventPayload::PointerDown { pointer, .. } = event.payload else {
+        panic!("the payload keeps its kind");
+    };
+    assert_eq!((pointer.point.x, pointer.point.y), (10.0, 5.0));
+    assert_eq!(event.space_origin, (100.0, 50.0));
+}

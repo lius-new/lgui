@@ -233,3 +233,84 @@ fn inferred_semantics(node: &UiNode) -> Semantics {
     }
     semantics
 }
+
+impl SemanticNode {
+    /// A 64-bit fingerprint: equal nodes have equal fingerprints, and a different node differs
+    /// unless two 64-bit hashes collide. Every field is destructured, so a field added later
+    /// cannot be left out of it without the build failing here.
+    pub(crate) fn fingerprint(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let Self {
+            id,
+            parent,
+            children,
+            bounds,
+            semantics,
+        } = self;
+        let Semantics {
+            role,
+            name,
+            description,
+            value,
+            numeric_value,
+            numeric_min,
+            numeric_max,
+            numeric_step,
+            state,
+            actions,
+            relationships,
+            text,
+        } = semantics;
+        let SemanticState {
+            disabled,
+            selected,
+            checked,
+            expanded,
+            read_only,
+            required,
+            busy,
+            invalid,
+            hidden,
+            multiline,
+            password,
+        } = state;
+        let SemanticRelationships {
+            labelled_by,
+            described_by,
+            controls,
+            owns,
+        } = relationships;
+        let SemanticText {
+            selection,
+            character_count,
+        } = text;
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        id.hash(&mut hasher);
+        parent.hash(&mut hasher);
+        children.hash(&mut hasher);
+        for edge in [bounds.left, bounds.top, bounds.right, bounds.bottom] {
+            edge.to_bits().hash(&mut hasher);
+        }
+        std::mem::discriminant(role).hash(&mut hasher);
+        name.hash(&mut hasher);
+        description.hash(&mut hasher);
+        value.hash(&mut hasher);
+        for number in [numeric_value, numeric_min, numeric_max, numeric_step] {
+            number.map(f64::to_bits).hash(&mut hasher);
+        }
+        [
+            *disabled, *selected, *read_only, *required, *busy, *invalid, *hidden, *multiline,
+            *password,
+        ]
+        .hash(&mut hasher);
+        checked.hash(&mut hasher);
+        expanded.hash(&mut hasher);
+        actions.hash(&mut hasher);
+        for related in [labelled_by, described_by, controls, owns] {
+            related.hash(&mut hasher);
+        }
+        selection.as_ref().map(|range| (range.start, range.end)).hash(&mut hasher);
+        character_count.hash(&mut hasher);
+        hasher.finish()
+    }
+}

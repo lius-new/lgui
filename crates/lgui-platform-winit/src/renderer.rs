@@ -623,8 +623,23 @@ fn strip_present(
     let target = super::winit_windows::StripTarget::begin(window)
         .ok_or_else(|| error("no device context for the window".to_owned()))?;
     let width = frame.viewport().width().max(1);
-    // About 64 KB per band: a band buffer is held for the life of the window.
-    let rows = (64 * 1024 / (width * 4)).clamp(8, 256);
+    // About 64 KB per band: a band buffer is held for the life of the window. While the
+    // window is being resized every frame repaints all of it, and each band costs a walk of
+    // the scene and a blit, so the bands are far taller then; that memory is given back
+    // with the first frame that is not a resize.
+    const BAND_BYTES: i32 = 64 * 1024;
+    const RESIZE_BAND_BYTES: i32 = 2 * 1024 * 1024;
+    let resizing = frame.reason() == lgui_render_api::FrameReason::Resize;
+    let rows = ((if resizing {
+        RESIZE_BAND_BYTES
+    } else {
+        BAND_BYTES
+    }) / (width * 4))
+        .clamp(8, 512);
+    if !resizing {
+        // Eight rows is the least a frame ever uses, however wide the window.
+        renderer.release_band((BAND_BYTES.max(width * 4 * 8)) as usize);
+    }
     let started = Instant::now();
     renderer
         .draw_banded(scene, frame, rows, |rect, bytes| {

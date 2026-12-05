@@ -36,10 +36,15 @@ pub(super) fn apply(tree: &mut HostTree, ids: &std::collections::HashSet<UiId>) 
                 }
             }
         }
+        // Writing a node copies it when the host still shares it, so leave alone what does not change.
+        let clip = node.overflow.clips().then_some(node.layout_rect);
+        if node.display_text == displayed && clip.is_none_or(|clip| node.clip_rect == Some(clip)) {
+            continue;
+        }
         if let Some(n) = tree.node_mut(id) {
             n.display_text = displayed;
-            if n.overflow.clips() {
-                n.clip_rect = Some(n.layout_rect);
+            if let Some(clip) = clip {
+                n.clip_rect = Some(clip);
             }
         }
     }

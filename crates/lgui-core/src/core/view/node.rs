@@ -355,6 +355,9 @@ pub struct UiNode {
     pub scroll_raster: Option<Box<ScrollRasterSpec>>,
     pub clip_rect: Option<UiRect>,
     pub content_offset: (f32, f32),
+    /// Whether `content_offset` places a subtree that was built in coordinates of its own:
+    /// pointer events for handlers inside it are reported relative to that origin.
+    pub local_space: bool,
     pub text: Option<Cow<'static, str>>,
     pub text_style: Option<TextStyle>,
     pub render_phase: RenderPhase,
@@ -421,6 +424,7 @@ impl UiNode {
             scroll_raster: None,
             clip_rect: None,
             content_offset: (0.0, 0.0),
+            local_space: false,
             text: None,
             text_style: None,
             render_phase: RenderPhase::Content,
@@ -521,6 +525,7 @@ impl UiNode {
             && self.scroll_raster == other.scroll_raster
             && self.clip_rect == other.clip_rect
             && self.content_offset == other.content_offset
+            && self.local_space == other.local_space
             && self.text == other.text
             && self.text_style == other.text_style
             && self.render_phase == other.render_phase
@@ -863,6 +868,13 @@ impl UiNode {
     pub fn clip(mut self, rect: UiRect, offset_x: f32, offset_y: f32) -> Self {
         self.clip_rect = Some(rect);
         self.content_offset = (offset_x, offset_y);
+        self
+    }
+
+    /// Places the children, built around the origin, at `(x, y)` without changing them.
+    pub fn local_space(mut self, x: f32, y: f32) -> Self {
+        self.content_offset = (x, y);
+        self.local_space = true;
         self
     }
 

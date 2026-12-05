@@ -150,6 +150,9 @@ pub struct UiHandlerEvent {
     pub payload: UiEventPayload,
     pub capture_handlers: Vec<UiInputEventHandler>,
     pub bubble_handlers: Vec<UiInputEventHandler>,
+    /// Where the local space around the target has its origin in the window. Pointer points
+    /// in `payload` are already relative to it.
+    pub space_origin: (f32, f32),
 }
 
 impl std::fmt::Debug for UiHandlerEvent {

@@ -24,6 +24,7 @@ pub struct UiEventContext {
     window: WindowHandle,
     flags: UiEventFlags,
     propagation_stopped: bool,
+    space_origin: (f32, f32),
 }
 
 #[derive(Clone)]
@@ -40,7 +41,24 @@ impl UiEventContext {
             window,
             flags: UiEventFlags::default(),
             propagation_stopped: false,
+            space_origin: (0.0, 0.0),
         }
+    }
+
+    pub(crate) fn set_space_origin(&mut self, origin: (f32, f32)) {
+        self.space_origin = origin;
+    }
+
+    /// A point in the space the handler was built in, as a window point. Pointer points a
+    /// handler receives are in that space already; this is for what leaves it, such as the
+    /// position of a menu shown elsewhere.
+    pub fn window_point(&self, point: crate::core::Point) -> crate::core::Point {
+        crate::core::Point::new(point.x + self.space_origin.0, point.y + self.space_origin.1)
+    }
+
+    /// A rectangle in the space the handler was built in, as a window rectangle.
+    pub fn window_rect(&self, rect: crate::core::UiRect) -> crate::core::UiRect {
+        rect.translate(self.space_origin.0, self.space_origin.1)
     }
 
     pub fn application(&self) -> ApplicationContext {

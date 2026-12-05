@@ -51,6 +51,9 @@ impl<'a> UiRenderContext<'a> {
     }
 
     pub fn viewport(&self) -> UiRect {
+        if let Some(consumer) = super::context_value::current_consumer() {
+            self.component_tree.note_viewport_dependent(consumer);
+        }
         self.viewport
     }
 

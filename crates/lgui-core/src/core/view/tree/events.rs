@@ -205,9 +205,34 @@ impl HostTree {
         }
     }
 
-    pub fn handler_event(&self, target: &UiId, payload: UiEventPayload) -> Option<UiHandlerEvent> {
+    /// Where the nearest local spaces above `node` put their origin in the window.
+    pub(crate) fn local_space_origin(&self, node: &UiNode) -> (f32, f32) {
+        let (mut x, mut y) = (0.0, 0.0);
+        let mut parent = node.parent.as_ref();
+        while let Some(parent_node) = parent.and_then(|id| self.node(id)) {
+            if parent_node.local_space {
+                x += parent_node.content_offset.0;
+                y += parent_node.content_offset.1;
+            }
+            parent = parent_node.parent.as_ref();
+        }
+        (x, y)
+    }
+
+    pub fn handler_event(&self, target: &UiId, mut payload: UiEventPayload) -> Option<UiHandlerEvent> {
         let node = self.node(target)?;
         let kind = payload.kind();
+        let space_origin = self.local_space_origin(node);
+        // Handlers inside a local space were built around its origin, so they read pointer
+        // points the same way.
+        if let UiEventPayload::PointerDown { pointer, .. }
+        | UiEventPayload::PointerMove { pointer }
+        | UiEventPayload::PointerDrag { pointer }
+        | UiEventPayload::PointerUp { pointer } = &mut payload
+        {
+            pointer.point.x -= space_origin.0;
+            pointer.point.y -= space_origin.1;
+        }
         let mut lineage = vec![node];
         let mut parent = node.parent.as_ref();
         while let Some(parent_id) = parent {
@@ -235,6 +260,7 @@ impl HostTree {
             payload,
             capture_handlers,
             bubble_handlers,
+            space_origin,
         })
     }
 

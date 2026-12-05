@@ -32,7 +32,7 @@ pub use declarative::{
     DeclarativeView, Element, ElementKey, ElementRenderCx, Fragment, IntoClickHandler,
     IntoElementContent, animated_compositing_layer, backdrop_blur, backdrop_blur_path, clip,
     clip_path, component, compositing_layer, content_blur, content_text, context_provider, ellipse,
-    fragment, glow, group, line, overlay, path, precompiled, text,
+    fragment, glow, group, line, local_space_component, overlay, path, precompiled, text,
 };
 pub use element::{UiComponent, UiElement};
 pub use node::{
