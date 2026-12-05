@@ -511,6 +511,149 @@ fn layout(value: &str, bounds: UiRect, style: TextStyle, multiline: bool) -> Opt
     }
     lgui_core::text::layout(&request)
 }
+#[derive(Clone, Copy)]
+struct InputMode {
+    multiline: bool,
+    read_only: bool,
+    password: bool,
+}
+fn input_semantics(m: &TextInputModel, label: Option<String>, mode: InputMode) -> Semantics {
+    let mut semantics = Semantics::new(if mode.password {
+        SemanticRole::PasswordInput
+    } else {
+        SemanticRole::TextInput
+    })
+    .value(if mode.password {
+        "•".repeat(m.text.graphemes(true).count())
+    } else {
+        m.text.clone()
+    })
+    .action(SemanticAction::SetValue);
+    semantics.state.read_only = mode.read_only;
+    semantics.name = label;
+    semantics.state.multiline = mode.multiline;
+    semantics.state.password = mode.password;
+    semantics.text.selection = Some(
+        m.text[..m.selection().start].chars().count()..m.text[..m.selection().end].chars().count(),
+    );
+    semantics.text.character_count = Some(m.text.chars().count());
+    semantics
+}
+/// Highlight rectangles for the selection and underline rectangles for the preedit text.
+fn selection_areas(
+    layout: &TextLayout,
+    m: &TextInputModel,
+    password: bool,
+) -> (Vec<UiRect>, Vec<UiRect>) {
+    let count = |end: usize| {
+        if password {
+            m.text[..end].graphemes(true).count()
+        } else {
+            m.text[..end].chars().count()
+        }
+    };
+    let selection = m.selection();
+    if m.preedit.is_empty() {
+        let selected = count(selection.start)..count(selection.end);
+        return (layout.selection_rects(selected), Vec::new());
+    }
+    let underline = count(selection.start)..display_cursor(m, password);
+    (Vec::new(), layout.selection_rects(underline))
+}
+/// Applies one key press to `next`; returns whether the key was an editing/navigation binding.
+fn apply_key(
+    next: &mut TextInputModel,
+    key: &KeyboardEvent,
+    mode: InputMode,
+    clipboard: &TextClipboard,
+    geometry: &Mutex<InputGeometry>,
+) -> bool {
+    let extend = key.modifiers.shift();
+    let ctrl = key.modifiers.ctrl() || key.modifiers.meta();
+    let mut handled = true;
+    match &key.key {
+        LogicalKey::Named(NamedKey::ArrowLeft) if ctrl => next.move_word(false, extend),
+        LogicalKey::Named(NamedKey::ArrowRight) if ctrl => next.move_word(true, extend),
+        LogicalKey::Named(NamedKey::ArrowLeft) => next.move_cursor(false, extend),
+        LogicalKey::Named(NamedKey::ArrowRight) => next.move_cursor(true, extend),
+        LogicalKey::Named(NamedKey::ArrowUp) if mode.multiline => move_visual(
+            next,
+            &geometry.lock().expect("input geometry poisoned"),
+            false,
+            extend,
+            mode.password,
+        ),
+        LogicalKey::Named(NamedKey::ArrowDown) if mode.multiline => move_visual(
+            next,
+            &geometry.lock().expect("input geometry poisoned"),
+            true,
+            extend,
+            mode.password,
+        ),
+        LogicalKey::Named(NamedKey::Home) => {
+            next.cursor = if ctrl {
+                0
+            } else {
+                next.text[..next.cursor].rfind('\n').map_or(0, |i| i + 1)
+            };
+            if !extend {
+                next.anchor = next.cursor;
+            }
+        }
+        LogicalKey::Named(NamedKey::End) => {
+            next.cursor = if ctrl {
+                next.text.len()
+            } else {
+                next.text[next.cursor..]
+                    .find('\n')
+                    .map_or(next.text.len(), |i| next.cursor + i)
+            };
+            if !extend {
+                next.anchor = next.cursor;
+            }
+        }
+        LogicalKey::Named(NamedKey::Backspace) if !mode.read_only => next.backspace(),
+        LogicalKey::Named(NamedKey::Delete) if !mode.read_only => next.delete_forward(),
+        LogicalKey::Named(NamedKey::Enter) if mode.multiline && !mode.read_only => {
+            next.replace_selection("\n")
+        }
+        LogicalKey::Character(k) if ctrl && k.eq_ignore_ascii_case("a") => next.select_all(),
+        LogicalKey::Character(k) if ctrl && k.eq_ignore_ascii_case("z") && !mode.read_only => {
+            if extend {
+                next.redo()
+            } else {
+                next.undo()
+            }
+        }
+        LogicalKey::Character(k) if ctrl && k.eq_ignore_ascii_case("y") && !mode.read_only => {
+            next.redo()
+        }
+        LogicalKey::Character(k)
+            if ctrl && (k.eq_ignore_ascii_case("c") || k.eq_ignore_ascii_case("x")) =>
+        {
+            if !mode.password {
+                if let Some(write) = &clipboard.write {
+                    write(next.text[next.selection()].to_owned());
+                }
+                if k.eq_ignore_ascii_case("x") && !mode.read_only {
+                    next.replace_selection("");
+                }
+            }
+        }
+        LogicalKey::Character(k) if ctrl && k.eq_ignore_ascii_case("v") && !mode.read_only => {
+            if let Some(read) = &clipboard.read {
+                let text = read();
+                next.replace_selection(&if mode.multiline {
+                    text
+                } else {
+                    text.replace(['\n', '\r'], "")
+                });
+            }
+        }
+        _ => handled = false,
+    }
+    handled
+}
 impl From<TextInput> for Element {
     fn from(w: TextInput) -> Self {
         let TextInput {
@@ -532,6 +675,11 @@ impl From<TextInput> for Element {
             identity,
             label,
         } = w;
+        let mode = InputMode {
+            multiline,
+            read_only,
+            password,
+        };
         let changes = identified.clone();
         let name = public_id.clone();
         let changed: Option<Changed> = Some(Arc::new(move |value| {
@@ -616,26 +764,7 @@ impl From<TextInput> for Element {
             let mut m = drawing.get();
             m.select(m.anchor, m.cursor);
             let value = display(&m, password);
-            let mut semantics = Semantics::new(if password {
-                SemanticRole::PasswordInput
-            } else {
-                SemanticRole::TextInput
-            })
-            .value(if password {
-                "•".repeat(m.text.graphemes(true).count())
-            } else {
-                m.text.clone()
-            })
-            .action(SemanticAction::SetValue);
-            semantics.state.read_only = read_only;
-            semantics.name = label;
-            semantics.state.multiline = multiline;
-            semantics.state.password = password;
-            semantics.text.selection = Some(
-                m.text[..m.selection().start].chars().count()
-                    ..m.text[..m.selection().end].chars().count(),
-            );
-            semantics.text.character_count = Some(m.text.chars().count());
+            let semantics = input_semantics(&m, label, mode);
             let mut root = UiElement::panel(id, rect, panel)
                 .interaction(InteractionRole::Custom("text-input"))
                 .cursor(CursorIcon::Text)
@@ -654,19 +783,8 @@ impl From<TextInput> for Element {
                 layout: measured.clone(),
             };
             if let Some(l) = &measured {
-                let selected = if password {
-                    let r = m.selection();
-                    m.text[..r.start].graphemes(true).count()
-                        ..m.text[..r.end].graphemes(true).count()
-                } else {
-                    m.text[..m.selection().start].chars().count()
-                        ..m.text[..m.selection().end].chars().count()
-                };
-                for area in if m.preedit.is_empty() {
-                    l.selection_rects(selected)
-                } else {
-                    Vec::new()
-                } {
+                let (highlights, underlines) = selection_areas(l, &m, password);
+                for area in highlights {
                     content = content.child(UiElement::panel(
                         cx.auto_id(),
                         area,
@@ -674,20 +792,12 @@ impl From<TextInput> for Element {
                             .alpha(80),
                     ));
                 }
-                if !m.preedit.is_empty() {
-                    let start = if password {
-                        m.text[..m.selection().start].graphemes(true).count()
-                    } else {
-                        m.text[..m.selection().start].chars().count()
-                    };
-                    let end = display_cursor(&m, password);
-                    for area in l.selection_rects(start..end) {
-                        content = content.child(UiElement::panel(
-                            cx.auto_id(),
-                            UiRect::new(area.left, area.bottom - 1.0, area.right, area.bottom),
-                            VisualStyle::filled(tokens.colors.accent),
-                        ));
-                    }
+                for area in underlines {
+                    content = content.child(UiElement::panel(
+                        cx.auto_id(),
+                        UiRect::new(area.left, area.bottom - 1.0, area.right, area.bottom),
+                        VisualStyle::filled(tokens.colors.accent),
+                    ));
                 }
             }
             let showing_placeholder = value.is_empty();
@@ -820,92 +930,7 @@ impl From<TextInput> for Element {
             }
             let mut next = before.clone();
             next.select(next.anchor, next.cursor);
-            let extend = key.modifiers.shift();
-            let ctrl = key.modifiers.ctrl() || key.modifiers.meta();
-            let mut handled = true;
-            match &key.key {
-                LogicalKey::Named(NamedKey::ArrowLeft) if ctrl => next.move_word(false, extend),
-                LogicalKey::Named(NamedKey::ArrowRight) if ctrl => next.move_word(true, extend),
-                LogicalKey::Named(NamedKey::ArrowLeft) => next.move_cursor(false, extend),
-                LogicalKey::Named(NamedKey::ArrowRight) => next.move_cursor(true, extend),
-                LogicalKey::Named(NamedKey::ArrowUp) if multiline => move_visual(
-                    &mut next,
-                    &key_geometry.lock().expect("input geometry poisoned"),
-                    false,
-                    extend,
-                    password,
-                ),
-                LogicalKey::Named(NamedKey::ArrowDown) if multiline => move_visual(
-                    &mut next,
-                    &key_geometry.lock().expect("input geometry poisoned"),
-                    true,
-                    extend,
-                    password,
-                ),
-                LogicalKey::Named(NamedKey::Home) => {
-                    next.cursor = if ctrl {
-                        0
-                    } else {
-                        next.text[..next.cursor].rfind('\n').map_or(0, |i| i + 1)
-                    };
-                    if !extend {
-                        next.anchor = next.cursor;
-                    }
-                }
-                LogicalKey::Named(NamedKey::End) => {
-                    next.cursor = if ctrl {
-                        next.text.len()
-                    } else {
-                        next.text[next.cursor..]
-                            .find('\n')
-                            .map_or(next.text.len(), |i| next.cursor + i)
-                    };
-                    if !extend {
-                        next.anchor = next.cursor;
-                    }
-                }
-                LogicalKey::Named(NamedKey::Backspace) if !read_only => next.backspace(),
-                LogicalKey::Named(NamedKey::Delete) if !read_only => next.delete_forward(),
-                LogicalKey::Named(NamedKey::Enter) if multiline && !read_only => {
-                    next.replace_selection("\n")
-                }
-                LogicalKey::Character(k) if ctrl && k.eq_ignore_ascii_case("a") => {
-                    next.select_all()
-                }
-                LogicalKey::Character(k) if ctrl && k.eq_ignore_ascii_case("z") && !read_only => {
-                    if extend {
-                        next.redo()
-                    } else {
-                        next.undo()
-                    }
-                }
-                LogicalKey::Character(k) if ctrl && k.eq_ignore_ascii_case("y") && !read_only => {
-                    next.redo()
-                }
-                LogicalKey::Character(k)
-                    if ctrl && (k.eq_ignore_ascii_case("c") || k.eq_ignore_ascii_case("x")) =>
-                {
-                    if !password {
-                        if let Some(write) = &clipboard.write {
-                            write(next.text[next.selection()].to_owned());
-                        }
-                        if k.eq_ignore_ascii_case("x") && !read_only {
-                            next.replace_selection("");
-                        }
-                    }
-                }
-                LogicalKey::Character(k) if ctrl && k.eq_ignore_ascii_case("v") && !read_only => {
-                    if let Some(read) = &clipboard.read {
-                        let text = read();
-                        next.replace_selection(&if multiline {
-                            text
-                        } else {
-                            text.replace(['\n', '\r'], "")
-                        });
-                    }
-                }
-                _ => handled = false,
-            }
+            let handled = apply_key(&mut next, key, mode, &clipboard, &key_geometry);
             if handled {
                 cx.prevent_default();
                 keep_visible(
