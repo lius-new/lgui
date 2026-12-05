@@ -33,93 +33,7 @@ pub fn compile_scene(tree: &HostTree) -> Scene {
                 | UiNodeKind::Clip
                 | UiNodeKind::ClipPath
         ) {
-            if let Some(spec) = node.compositing_layer {
-                let (commands, content_signature) = compile_compositing_layer_commands(
-                    tree,
-                    node,
-                    &mut skip,
-                    include_popup_subtree,
-                );
-                list.push(ScenePrimitive::CompositingLayer {
-                    id: node.id.clone(),
-                    rect: node.layout_rect,
-                    spec,
-                    commands,
-                    content_signature,
-                    phase: node.render_phase,
-                });
-            }
-            if let Some(spec) = node.static_layer.as_deref().cloned() {
-                let commands =
-                    compile_static_layer_commands(tree, node, &mut skip, include_popup_subtree);
-                let child_signature = command_signature(&commands);
-                list.push(ScenePrimitive::StaticLayer {
-                    id: node.id.clone(),
-                    rect: node.layout_rect,
-                    spec,
-                    commands,
-                    child_signature,
-                    phase: node.render_phase,
-                });
-            }
-            if let Some(spec) = node.scroll_raster.as_deref().cloned() {
-                let (commands, child_signature) = compile_scroll_raster_commands(
-                    tree,
-                    node,
-                    &spec,
-                    &mut skip,
-                    include_popup_subtree,
-                );
-                list.push(ScenePrimitive::ScrollRaster {
-                    id: node.id.clone(),
-                    viewport: node.layout_rect,
-                    spec,
-                    commands,
-                    child_signature,
-                    phase: node.render_phase,
-                });
-            }
-            if node.kind == UiNodeKind::Clip {
-                let commands = compile_clip_commands(tree, node, &mut skip, include_popup_subtree);
-                let child_signature = command_signature(&commands);
-                list.push(ScenePrimitive::Clip {
-                    id: node.id.clone(),
-                    rect: node.clip_rect.unwrap_or(node.layout_rect),
-                    commands,
-                    child_signature,
-                    phase: node.render_phase,
-                });
-            }
-            if node.kind == UiNodeKind::ClipPath {
-                if let Some(path) = node.path.clone() {
-                    let commands =
-                        compile_clip_commands(tree, node, &mut skip, include_popup_subtree);
-                    let child_signature = command_signature(&commands);
-                    list.push(ScenePrimitive::ClipPath {
-                        id: node.id.clone(),
-                        rect: node.clip_rect.unwrap_or(node.layout_rect),
-                        path,
-                        commands,
-                        child_signature,
-                        phase: node.render_phase,
-                    });
-                }
-            }
-            if let UiNodeKind::ContentBlur = node.kind {
-                if let Some(style) = node.content_blur_style.as_deref().copied() {
-                    let commands =
-                        compile_static_layer_commands(tree, node, &mut skip, include_popup_subtree);
-                    let child_signature = command_signature(&commands);
-                    list.push(ScenePrimitive::ContentBlur {
-                        id: node.id.clone(),
-                        rect: node.layout_rect,
-                        style,
-                        commands,
-                        child_signature,
-                        phase: node.render_phase,
-                    });
-                }
-            }
+            compile_layer_primitives(&mut list, tree, node, &mut skip, include_popup_subtree);
             translate_popup_root_commands(&mut list, tree, node, command_start);
             continue;
         }
@@ -207,88 +121,98 @@ pub fn compile_scene_root(tree: &HostTree, id: &UiId) -> Scene {
             | UiNodeKind::Clip
             | UiNodeKind::ClipPath
     ) {
-        if let Some(spec) = node.compositing_layer {
-            let (commands, content_signature) =
-                compile_compositing_layer_commands(tree, node, &mut skip, include_popup_subtree);
-            list.push(ScenePrimitive::CompositingLayer {
-                id: node.id.clone(),
-                rect: node.layout_rect,
-                spec,
-                commands,
-                content_signature,
-                phase: node.render_phase,
-            });
-        }
-        if let Some(spec) = node.static_layer.as_deref().cloned() {
-            let commands =
-                compile_static_layer_commands(tree, node, &mut skip, include_popup_subtree);
-            let child_signature = command_signature(&commands);
-            list.push(ScenePrimitive::StaticLayer {
-                id: node.id.clone(),
-                rect: node.layout_rect,
-                spec,
-                commands,
-                child_signature,
-                phase: node.render_phase,
-            });
-        }
-        if let Some(spec) = node.scroll_raster.as_deref().cloned() {
-            let (commands, child_signature) =
-                compile_scroll_raster_commands(tree, node, &spec, &mut skip, include_popup_subtree);
-            list.push(ScenePrimitive::ScrollRaster {
-                id: node.id.clone(),
-                viewport: node.layout_rect,
-                spec,
-                commands,
-                child_signature,
-                phase: node.render_phase,
-            });
-        }
-        if node.kind == UiNodeKind::Clip {
-            let commands = compile_clip_commands(tree, node, &mut skip, include_popup_subtree);
-            let child_signature = command_signature(&commands);
-            list.push(ScenePrimitive::Clip {
-                id: node.id.clone(),
-                rect: node.clip_rect.unwrap_or(node.layout_rect),
-                commands,
-                child_signature,
-                phase: node.render_phase,
-            });
-        }
-        if node.kind == UiNodeKind::ClipPath {
-            if let Some(path) = node.path.clone() {
-                let commands = compile_clip_commands(tree, node, &mut skip, include_popup_subtree);
-                let child_signature = command_signature(&commands);
-                list.push(ScenePrimitive::ClipPath {
-                    id: node.id.clone(),
-                    rect: node.clip_rect.unwrap_or(node.layout_rect),
-                    path,
-                    commands,
-                    child_signature,
-                    phase: node.render_phase,
-                });
-            }
-        }
-        if let UiNodeKind::ContentBlur = node.kind {
-            if let Some(style) = node.content_blur_style.as_deref().copied() {
-                let commands =
-                    compile_static_layer_commands(tree, node, &mut skip, include_popup_subtree);
-                let child_signature = command_signature(&commands);
-                list.push(ScenePrimitive::ContentBlur {
-                    id: node.id.clone(),
-                    rect: node.layout_rect,
-                    style,
-                    commands,
-                    child_signature,
-                    phase: node.render_phase,
-                });
-            }
-        }
+        compile_layer_primitives(&mut list, tree, node, &mut skip, include_popup_subtree);
     } else if !matches!(node.kind, UiNodeKind::Group | UiNodeKind::Root) {
         push_node_commands(&mut list, node);
     }
     translate_popup_root_commands(&mut list, tree, node, 0);
     list
+}
+
+/// Compiles the layer primitives a container node owns: compositing, static, scroll raster,
+/// clip, clip path and content blur, in that order.
+fn compile_layer_primitives(
+    list: &mut Scene,
+    tree: &HostTree,
+    node: &UiNode,
+    skip: &mut HashSet<UiId>,
+    include_popup_subtree: bool,
+) {
+    if let Some(spec) = node.compositing_layer {
+        let (commands, content_signature) =
+            compile_compositing_layer_commands(tree, node, skip, include_popup_subtree);
+        list.push(ScenePrimitive::CompositingLayer {
+            id: node.id.clone(),
+            rect: node.layout_rect,
+            spec,
+            commands,
+            content_signature,
+            phase: node.render_phase,
+        });
+    }
+    if let Some(spec) = node.static_layer.as_deref().cloned() {
+        let commands = compile_static_layer_commands(tree, node, skip, include_popup_subtree);
+        let child_signature = command_signature(&commands);
+        list.push(ScenePrimitive::StaticLayer {
+            id: node.id.clone(),
+            rect: node.layout_rect,
+            spec,
+            commands,
+            child_signature,
+            phase: node.render_phase,
+        });
+    }
+    if let Some(spec) = node.scroll_raster.as_deref().cloned() {
+        let (commands, child_signature) =
+            compile_scroll_raster_commands(tree, node, &spec, skip, include_popup_subtree);
+        list.push(ScenePrimitive::ScrollRaster {
+            id: node.id.clone(),
+            viewport: node.layout_rect,
+            spec,
+            commands,
+            child_signature,
+            phase: node.render_phase,
+        });
+    }
+    if node.kind == UiNodeKind::Clip {
+        let commands = compile_clip_commands(tree, node, skip, include_popup_subtree);
+        let child_signature = command_signature(&commands);
+        list.push(ScenePrimitive::Clip {
+            id: node.id.clone(),
+            rect: node.clip_rect.unwrap_or(node.layout_rect),
+            commands,
+            child_signature,
+            phase: node.render_phase,
+        });
+    }
+    if node.kind == UiNodeKind::ClipPath {
+        if let Some(path) = node.path.clone() {
+            let commands = compile_clip_commands(tree, node, skip, include_popup_subtree);
+            let child_signature = command_signature(&commands);
+            list.push(ScenePrimitive::ClipPath {
+                id: node.id.clone(),
+                rect: node.clip_rect.unwrap_or(node.layout_rect),
+                path,
+                commands,
+                child_signature,
+                phase: node.render_phase,
+            });
+        }
+    }
+    if let UiNodeKind::ContentBlur = node.kind {
+        if let Some(style) = node.content_blur_style.as_deref().copied() {
+            let commands = compile_static_layer_commands(tree, node, skip, include_popup_subtree);
+            let child_signature = command_signature(&commands);
+            list.push(ScenePrimitive::ContentBlur {
+                id: node.id.clone(),
+                rect: node.layout_rect,
+                style,
+                commands,
+                child_signature,
+                phase: node.render_phase,
+            });
+        }
+    }
 }
 
 fn translate_popup_root_commands(
@@ -443,18 +367,7 @@ fn push_node_and_children(
         return;
     }
     if node.overflow.clips() {
-        let mut source = node.clone();
-        source.overflow = crate::core::Overflow::Visible;
-        let mut nested = Vec::new();
-        push_node_and_children(tree, &source, &mut nested, skip, include_popup_subtree);
-        let signature = command_signature(&nested);
-        commands.push(ScenePrimitive::Clip {
-            id: node.id.clone(),
-            rect: node.layout_rect,
-            commands: nested,
-            child_signature: signature,
-            phase: node.render_phase,
-        });
+        push_overflow_clip(tree, node, commands, skip, include_popup_subtree);
         return;
     }
     if node.render_phase == RenderPhase::Popup && !include_popup_subtree {
@@ -462,133 +375,10 @@ fn push_node_and_children(
     }
     skip.insert(node.id.clone());
     if let Some(shadow) = node.shadow {
-        let mut source = node.clone();
-        source.shadow = None;
-        let mut nested = Vec::new();
-        push_node_and_children(tree, &source, &mut nested, skip, include_popup_subtree);
-        let Some(content_bounds) = nested
-            .iter()
-            .map(ScenePrimitive::paint_bounds)
-            .reduce(UiRect::union)
-        else {
-            return;
-        };
-        // A shadowed compositing node needs two independent retained surfaces.
-        for command in &mut nested {
-            if let ScenePrimitive::CompositingLayer { id, .. } = command {
-                if *id == node.id {
-                    *id = UiId::owned(format!("{}.__shadow_content", node.id.as_str()));
-                }
-            }
-        }
-        let rect = shadow.paint_bounds(content_bounds.union(node.paint_bounds));
-        let rect = UiRect::new(
-            rect.left.floor(),
-            rect.top.floor(),
-            rect.right.ceil(),
-            rect.bottom.ceil(),
-        );
-        let nested = translate_commands(nested, -rect.left, -rect.top);
-        let content_signature = command_signature(&nested);
-        let mut spec = CompositingLayerSpec::new();
-        spec.shadow = Some(shadow);
-        commands.push(ScenePrimitive::CompositingLayer {
-            id: node.id.clone(),
-            rect,
-            spec,
-            commands: nested,
-            content_signature,
-            phase: node.render_phase,
-        });
+        push_shadowed(tree, node, shadow, commands, skip, include_popup_subtree);
         return;
     }
-    if node.kind == UiNodeKind::Clip {
-        let nested = compile_clip_commands(tree, node, skip, include_popup_subtree);
-        let child_signature = command_signature(&nested);
-        commands.push(ScenePrimitive::Clip {
-            id: node.id.clone(),
-            rect: node.clip_rect.unwrap_or(node.layout_rect),
-            commands: nested,
-            child_signature,
-            phase: node.render_phase,
-        });
-        return;
-    }
-    if node.kind == UiNodeKind::ClipPath {
-        if let Some(path) = node.path.clone() {
-            let nested = compile_clip_commands(tree, node, skip, include_popup_subtree);
-            let child_signature = command_signature(&nested);
-            commands.push(ScenePrimitive::ClipPath {
-                id: node.id.clone(),
-                rect: node.clip_rect.unwrap_or(node.layout_rect),
-                path,
-                commands: nested,
-                child_signature,
-                phase: node.render_phase,
-            });
-        }
-        return;
-    }
-    if let UiNodeKind::CompositingLayer = node.kind {
-        if let Some(spec) = node.compositing_layer {
-            let (layer_commands, content_signature) =
-                compile_compositing_layer_commands(tree, node, skip, include_popup_subtree);
-            commands.push(ScenePrimitive::CompositingLayer {
-                id: node.id.clone(),
-                rect: node.layout_rect,
-                spec,
-                commands: layer_commands,
-                content_signature,
-                phase: node.render_phase,
-            });
-        }
-        return;
-    }
-    if let UiNodeKind::StaticLayer = node.kind {
-        if let Some(spec) = node.static_layer.as_deref().cloned() {
-            let layer_commands =
-                compile_static_layer_commands(tree, node, skip, include_popup_subtree);
-            let child_signature = command_signature(&layer_commands);
-            commands.push(ScenePrimitive::StaticLayer {
-                id: node.id.clone(),
-                rect: node.layout_rect,
-                spec,
-                commands: layer_commands,
-                child_signature,
-                phase: node.render_phase,
-            });
-        }
-        return;
-    }
-    if let UiNodeKind::ScrollRaster = node.kind {
-        if let Some(spec) = node.scroll_raster.as_deref().cloned() {
-            let (raster_commands, child_signature) =
-                compile_scroll_raster_commands(tree, node, &spec, skip, include_popup_subtree);
-            commands.push(ScenePrimitive::ScrollRaster {
-                id: node.id.clone(),
-                viewport: node.layout_rect,
-                spec,
-                commands: raster_commands,
-                child_signature,
-                phase: node.render_phase,
-            });
-        }
-        return;
-    }
-    if let UiNodeKind::ContentBlur = node.kind {
-        if let Some(style) = node.content_blur_style.as_deref().copied() {
-            let layer_commands =
-                compile_static_layer_commands(tree, node, skip, include_popup_subtree);
-            let child_signature = command_signature(&layer_commands);
-            commands.push(ScenePrimitive::ContentBlur {
-                id: node.id.clone(),
-                rect: node.layout_rect,
-                style,
-                commands: layer_commands,
-                child_signature,
-                phase: node.render_phase,
-            });
-        }
+    if push_layer_node(tree, node, commands, skip, include_popup_subtree) {
         return;
     }
     if !matches!(
@@ -676,6 +466,181 @@ fn push_node_commands_into(mut push: impl FnMut(ScenePrimitive), node: &UiNode) 
             });
         }
     }
+    push_media_commands(&mut push, node);
+}
+
+/// Wraps a node that clips its overflow in a `Clip` primitive around its unclipped content.
+fn push_overflow_clip(
+    tree: &HostTree,
+    node: &UiNode,
+    commands: &mut Vec<ScenePrimitive>,
+    skip: &mut HashSet<UiId>,
+    include_popup_subtree: bool,
+) {
+    let mut source = node.clone();
+    source.overflow = crate::core::Overflow::Visible;
+    let mut nested = Vec::new();
+    push_node_and_children(tree, &source, &mut nested, skip, include_popup_subtree);
+    let signature = command_signature(&nested);
+    commands.push(ScenePrimitive::Clip {
+        id: node.id.clone(),
+        rect: node.layout_rect,
+        commands: nested,
+        child_signature: signature,
+        phase: node.render_phase,
+    });
+}
+
+/// Renders a shadowed node into its own compositing layer sized to the shadow.
+fn push_shadowed(
+    tree: &HostTree,
+    node: &UiNode,
+    shadow: crate::core::ShadowStyle,
+    commands: &mut Vec<ScenePrimitive>,
+    skip: &mut HashSet<UiId>,
+    include_popup_subtree: bool,
+) {
+    let mut source = node.clone();
+    source.shadow = None;
+    let mut nested = Vec::new();
+    push_node_and_children(tree, &source, &mut nested, skip, include_popup_subtree);
+    let Some(content_bounds) = nested
+        .iter()
+        .map(ScenePrimitive::paint_bounds)
+        .reduce(UiRect::union)
+    else {
+        return;
+    };
+    // A shadowed compositing node needs two independent retained surfaces.
+    for command in &mut nested {
+        if let ScenePrimitive::CompositingLayer { id, .. } = command {
+            if *id == node.id {
+                *id = UiId::owned(format!("{}.__shadow_content", node.id.as_str()));
+            }
+        }
+    }
+    let rect = shadow.paint_bounds(content_bounds.union(node.paint_bounds));
+    let rect = UiRect::new(
+        rect.left.floor(),
+        rect.top.floor(),
+        rect.right.ceil(),
+        rect.bottom.ceil(),
+    );
+    let nested = translate_commands(nested, -rect.left, -rect.top);
+    let content_signature = command_signature(&nested);
+    let mut spec = CompositingLayerSpec::new();
+    spec.shadow = Some(shadow);
+    commands.push(ScenePrimitive::CompositingLayer {
+        id: node.id.clone(),
+        rect,
+        spec,
+        commands: nested,
+        content_signature,
+        phase: node.render_phase,
+    });
+}
+
+/// Compiles clip, clip-path and layer-kind nodes; returns whether `node` was one of them.
+fn push_layer_node(
+    tree: &HostTree,
+    node: &UiNode,
+    commands: &mut Vec<ScenePrimitive>,
+    skip: &mut HashSet<UiId>,
+    include_popup_subtree: bool,
+) -> bool {
+    if node.kind == UiNodeKind::Clip {
+        let nested = compile_clip_commands(tree, node, skip, include_popup_subtree);
+        let child_signature = command_signature(&nested);
+        commands.push(ScenePrimitive::Clip {
+            id: node.id.clone(),
+            rect: node.clip_rect.unwrap_or(node.layout_rect),
+            commands: nested,
+            child_signature,
+            phase: node.render_phase,
+        });
+        return true;
+    }
+    if node.kind == UiNodeKind::ClipPath {
+        if let Some(path) = node.path.clone() {
+            let nested = compile_clip_commands(tree, node, skip, include_popup_subtree);
+            let child_signature = command_signature(&nested);
+            commands.push(ScenePrimitive::ClipPath {
+                id: node.id.clone(),
+                rect: node.clip_rect.unwrap_or(node.layout_rect),
+                path,
+                commands: nested,
+                child_signature,
+                phase: node.render_phase,
+            });
+        }
+        return true;
+    }
+    if let UiNodeKind::CompositingLayer = node.kind {
+        if let Some(spec) = node.compositing_layer {
+            let (layer_commands, content_signature) =
+                compile_compositing_layer_commands(tree, node, skip, include_popup_subtree);
+            commands.push(ScenePrimitive::CompositingLayer {
+                id: node.id.clone(),
+                rect: node.layout_rect,
+                spec,
+                commands: layer_commands,
+                content_signature,
+                phase: node.render_phase,
+            });
+        }
+        return true;
+    }
+    if let UiNodeKind::StaticLayer = node.kind {
+        if let Some(spec) = node.static_layer.as_deref().cloned() {
+            let layer_commands =
+                compile_static_layer_commands(tree, node, skip, include_popup_subtree);
+            let child_signature = command_signature(&layer_commands);
+            commands.push(ScenePrimitive::StaticLayer {
+                id: node.id.clone(),
+                rect: node.layout_rect,
+                spec,
+                commands: layer_commands,
+                child_signature,
+                phase: node.render_phase,
+            });
+        }
+        return true;
+    }
+    if let UiNodeKind::ScrollRaster = node.kind {
+        if let Some(spec) = node.scroll_raster.as_deref().cloned() {
+            let (raster_commands, child_signature) =
+                compile_scroll_raster_commands(tree, node, &spec, skip, include_popup_subtree);
+            commands.push(ScenePrimitive::ScrollRaster {
+                id: node.id.clone(),
+                viewport: node.layout_rect,
+                spec,
+                commands: raster_commands,
+                child_signature,
+                phase: node.render_phase,
+            });
+        }
+        return true;
+    }
+    if let UiNodeKind::ContentBlur = node.kind {
+        if let Some(style) = node.content_blur_style.as_deref().copied() {
+            let layer_commands =
+                compile_static_layer_commands(tree, node, skip, include_popup_subtree);
+            let child_signature = command_signature(&layer_commands);
+            commands.push(ScenePrimitive::ContentBlur {
+                id: node.id.clone(),
+                rect: node.layout_rect,
+                style,
+                commands: layer_commands,
+                child_signature,
+                phase: node.render_phase,
+            });
+        }
+        return true;
+    }
+    false
+}
+
+fn push_media_commands(push: &mut impl FnMut(ScenePrimitive), node: &UiNode) {
     if let UiNodeKind::Path = node.kind {
         if let Some(path) = node.path.clone() {
             push(ScenePrimitive::Path {
