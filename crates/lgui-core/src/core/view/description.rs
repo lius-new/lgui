@@ -117,6 +117,87 @@ pub struct DescriptionTree {
     mount: Arc<str>,
     previous: HashMap<UiId, Record>,
 }
+/// Records, creation order and public ids gathered while flattening a description.
+#[derive(Default)]
+struct FlatDescription {
+    next: HashMap<UiId, Record>,
+    order: Vec<UiId>,
+    names: HashSet<Arc<str>>,
+}
+fn flatten(
+    ns: &str,
+    node: &NodeDescription,
+    parent: &UiId,
+    flat: &mut FlatDescription,
+) -> Result<UiId, DescriptionError> {
+    if node.key.is_empty() {
+        return Err(DescriptionError::EmptyIdentifier);
+    }
+    let id = UiId::owned(format!(
+        "description:{}:{ns}:{}:{}",
+        ns.len(),
+        node.key.len(),
+        node.key
+    ));
+    if flat.next.contains_key(&id) {
+        return Err(DescriptionError::DuplicateKey(node.key.clone()));
+    }
+    if let Some(name) = &node.properties.public_id {
+        if name.is_empty() {
+            return Err(DescriptionError::EmptyIdentifier);
+        }
+        if !flat.names.insert(name.clone()) {
+            return Err(DescriptionError::DuplicatePublicId(name.clone()));
+        }
+    }
+    flat.next.insert(
+        id.clone(),
+        Record {
+            props: node.properties.clone(),
+            parent: parent.clone(),
+            children: Vec::new(),
+        },
+    );
+    flat.order.push(id.clone());
+    let mut children = Vec::new();
+    for child in &node.children {
+        children.push(flatten(ns, child, &id, flat)?);
+    }
+    flat.next.get_mut(&id).unwrap().children = children;
+    Ok(id)
+}
+/// Visibility events for public ids whose visibility changed, including ones that disappeared.
+fn visibility_events(
+    tree: &HostTree,
+    next: &HashMap<UiId, Record>,
+    before: HashMap<Arc<str>, bool>,
+) -> Vec<IdentifiedEvent> {
+    let mut events = Vec::new();
+    for (id, record) in next {
+        if let Some(name) = &record.props.public_id {
+            let visible = tree.is_visible(id);
+            if before.get(name).copied() != Some(visible) {
+                events.push(IdentifiedEvent {
+                    node: name.clone(),
+                    payload: UiEventPayload::Visibility { visible },
+                });
+            }
+        }
+    }
+    for (name, visible) in before {
+        if visible
+            && !next
+                .values()
+                .any(|r| r.props.public_id.as_ref() == Some(&name))
+        {
+            events.push(IdentifiedEvent {
+                node: name,
+                payload: UiEventPayload::Visibility { visible: false },
+            });
+        }
+    }
+    events
+}
 impl DescriptionTree {
     pub fn new(namespace: impl Into<Arc<str>>, mount: impl Into<Arc<str>>) -> Self {
         Self {
@@ -133,86 +214,14 @@ impl DescriptionTree {
         let mount = tree
             .public_internal_id(&self.mount)
             .ok_or(DescriptionError::MissingMount)?;
-        let mut next = HashMap::new();
-        let mut order = Vec::new();
-        let mut names = HashSet::new();
-        fn flatten(
-            ns: &str,
-            node: &NodeDescription,
-            parent: &UiId,
-            next: &mut HashMap<UiId, Record>,
-            order: &mut Vec<UiId>,
-            names: &mut HashSet<Arc<str>>,
-        ) -> Result<UiId, DescriptionError> {
-            if node.key.is_empty() {
-                return Err(DescriptionError::EmptyIdentifier);
-            }
-            let id = UiId::owned(format!(
-                "description:{}:{ns}:{}:{}",
-                ns.len(),
-                node.key.len(),
-                node.key
-            ));
-            if next.contains_key(&id) {
-                return Err(DescriptionError::DuplicateKey(node.key.clone()));
-            }
-            if let Some(name) = &node.properties.public_id {
-                if name.is_empty() {
-                    return Err(DescriptionError::EmptyIdentifier);
-                }
-                if !names.insert(name.clone()) {
-                    return Err(DescriptionError::DuplicatePublicId(name.clone()));
-                }
-            }
-            next.insert(
-                id.clone(),
-                Record {
-                    props: node.properties.clone(),
-                    parent: parent.clone(),
-                    children: Vec::new(),
-                },
-            );
-            order.push(id.clone());
-            let mut children = Vec::new();
-            for child in &node.children {
-                children.push(flatten(ns, child, &id, next, order, names)?);
-            }
-            next.get_mut(&id).unwrap().children = children;
-            Ok(id)
-        }
+        let mut flat = FlatDescription::default();
         let mut root_ids = Vec::new();
         for root in roots {
-            root_ids.push(flatten(
-                &self.namespace,
-                root,
-                &mount,
-                &mut next,
-                &mut order,
-                &mut names,
-            )?);
+            root_ids.push(flatten(&self.namespace, root, &mount, &mut flat)?);
         }
-        for id in next.keys() {
-            if tree.node(id).is_some() && !self.previous.contains_key(id) {
-                return Err(DescriptionError::IdentityCollision);
-            }
-        }
-        for n in tree.nodes() {
-            if !self.previous.contains_key(&n.id)
-                && let Some(name) = &n.public_id
-                && names.contains(name)
-            {
-                return Err(DescriptionError::DuplicatePublicId(name.clone()));
-            }
-        }
-        let before: HashMap<Arc<str>, bool> = self
-            .previous
-            .keys()
-            .filter_map(|id| {
-                tree.node(id)
-                    .and_then(|n| n.public_id.as_ref())
-                    .map(|name| (name.clone(), tree.is_visible(id)))
-            })
-            .collect();
+        self.check_collisions(tree, &flat)?;
+        let before = self.visibility_by_public_id(tree);
+        let FlatDescription { next, order, .. } = flat;
         let removed: HashSet<_> = self
             .previous
             .keys()
@@ -224,34 +233,7 @@ impl DescriptionTree {
             ..Default::default()
         };
         tree.remove_ids(&removed);
-        for (id, record) in &next {
-            if self
-                .previous
-                .get(id)
-                .is_some_and(|r| r.props.public_id != record.props.public_id)
-                && let Some(n) = tree.node_mut(id)
-            {
-                n.public_id = None;
-            }
-        }
-        for id in &order {
-            let record = &next[id];
-            match self.previous.get(id) {
-                Some(old) if old == record => {
-                    result.reused += 1;
-                    continue;
-                }
-                Some(_) => result.updated += 1,
-                None => result.created += 1,
-            };
-            if self
-                .previous
-                .get(id)
-                .is_none_or(|r| r.props != record.props || r.parent != record.parent)
-            {
-                tree.upsert(record.props.node(id.clone(), record.parent.clone()));
-            }
-        }
+        self.apply_records(tree, &next, &order, &mut result);
         // Inserting a child links it to its parent. Set the authoritative child
         // lists only after all inserts, so new children are never linked twice.
         for id in &order {
@@ -270,31 +252,78 @@ impl DescriptionTree {
         if result.created + result.updated + result.removed > 0 {
             tree.reorder_by_hierarchy();
         }
-        for (id, record) in &next {
-            if let Some(name) = &record.props.public_id {
-                let visible = tree.is_visible(id);
-                if before.get(name).copied() != Some(visible) {
-                    result.events.push(IdentifiedEvent {
-                        node: name.clone(),
-                        payload: UiEventPayload::Visibility { visible },
-                    });
-                }
-            }
-        }
-        for (name, visible) in before {
-            if visible
-                && !next
-                    .values()
-                    .any(|r| r.props.public_id.as_ref() == Some(&name))
-            {
-                result.events.push(IdentifiedEvent {
-                    node: name,
-                    payload: UiEventPayload::Visibility { visible: false },
-                });
-            }
-        }
+        result.events = visibility_events(tree, &next, before);
         self.previous = next;
         Ok(result)
+    }
+    /// Rejects descriptions whose identity or public id collides with a node it does not own.
+    fn check_collisions(
+        &self,
+        tree: &HostTree,
+        flat: &FlatDescription,
+    ) -> Result<(), DescriptionError> {
+        for id in flat.next.keys() {
+            if tree.node(id).is_some() && !self.previous.contains_key(id) {
+                return Err(DescriptionError::IdentityCollision);
+            }
+        }
+        for n in tree.nodes() {
+            if !self.previous.contains_key(&n.id)
+                && let Some(name) = &n.public_id
+                && flat.names.contains(name)
+            {
+                return Err(DescriptionError::DuplicatePublicId(name.clone()));
+            }
+        }
+        Ok(())
+    }
+    /// The visibility of every previously described node that has a public id.
+    fn visibility_by_public_id(&self, tree: &HostTree) -> HashMap<Arc<str>, bool> {
+        self.previous
+            .keys()
+            .filter_map(|id| {
+                tree.node(id)
+                    .and_then(|n| n.public_id.as_ref())
+                    .map(|name| (name.clone(), tree.is_visible(id)))
+            })
+            .collect()
+    }
+    /// Clears changed public ids, then inserts or updates the nodes whose record changed.
+    fn apply_records(
+        &self,
+        tree: &mut HostTree,
+        next: &HashMap<UiId, Record>,
+        order: &[UiId],
+        result: &mut DescriptionUpdate,
+    ) {
+        for (id, record) in next {
+            if self
+                .previous
+                .get(id)
+                .is_some_and(|r| r.props.public_id != record.props.public_id)
+                && let Some(n) = tree.node_mut(id)
+            {
+                n.public_id = None;
+            }
+        }
+        for id in order {
+            let record = &next[id];
+            match self.previous.get(id) {
+                Some(old) if old == record => {
+                    result.reused += 1;
+                    continue;
+                }
+                Some(_) => result.updated += 1,
+                None => result.created += 1,
+            };
+            if self
+                .previous
+                .get(id)
+                .is_none_or(|r| r.props != record.props || r.parent != record.parent)
+            {
+                tree.upsert(record.props.node(id.clone(), record.parent.clone()));
+            }
+        }
     }
     pub fn clear(&mut self, tree: &mut HostTree) -> Result<DescriptionUpdate, DescriptionError> {
         self.update(tree, &[])
