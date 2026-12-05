@@ -2,7 +2,18 @@ use super::{primitive::*, *};
 use super::{signature::command_signature, transform::translate_command};
 
 pub(super) fn project_command(command: &ScenePrimitive, scale: UiScale) -> ScenePrimitive {
-    let signature_scale = scale.factor().to_bits() as u64;
+    match command {
+        ScenePrimitive::CompositingLayer { .. }
+        | ScenePrimitive::StaticLayer { .. }
+        | ScenePrimitive::ScrollRaster { .. }
+        | ScenePrimitive::Clip { .. }
+        | ScenePrimitive::ClipPath { .. } => project_container(command, scale),
+        _ => project_leaf(command, scale),
+    }
+}
+
+/// Primitives that draw by themselves and own no child commands.
+fn project_leaf(command: &ScenePrimitive, scale: UiScale) -> ScenePrimitive {
     match command {
         ScenePrimitive::Rect {
             id,
@@ -180,6 +191,14 @@ pub(super) fn project_command(command: &ScenePrimitive, scale: UiScale) -> Scene
             style: style.clone(),
             phase: *phase,
         },
+        _ => unreachable!("container primitives are projected by project_container"),
+    }
+}
+
+/// Primitives that hold child commands, which are projected with them.
+fn project_container(command: &ScenePrimitive, scale: UiScale) -> ScenePrimitive {
+    let signature_scale = scale.factor().to_bits() as u64;
+    match command {
         ScenePrimitive::CompositingLayer {
             id,
             rect,
@@ -314,6 +333,7 @@ pub(super) fn project_command(command: &ScenePrimitive, scale: UiScale) -> Scene
             child_signature: child_signature ^ signature_scale,
             phase: *phase,
         },
+        _ => unreachable!("leaf primitives are projected by project_leaf"),
     }
 }
 
