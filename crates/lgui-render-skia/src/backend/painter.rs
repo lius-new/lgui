@@ -40,28 +40,7 @@ impl SkiaPainter<'_> {
                 fit,
                 blur,
                 ..
-            } => {
-                if let Some(image) = self.image(request)? {
-                    match blur {
-                        Some(blur) if blur.sigma() > 0.0 => {
-                            let mut paint = Paint::default();
-                            paint.set_alpha_f(blur.opacity.clamp(0.0, 1.0));
-                            paint.set_image_filter(blur_image_filter(*blur));
-                            draw_image(
-                                canvas,
-                                &image,
-                                *rect,
-                                *fit,
-                                request.sampling_value(),
-                                Some(&paint),
-                            );
-                        }
-                        _ => {
-                            draw_image(canvas, &image, *rect, *fit, request.sampling_value(), None)
-                        }
-                    }
-                }
-            }
+            } => self.draw_image_primitive(canvas, *rect, request, *fit, *blur)?,
             ScenePrimitive::Icon {
                 rect, key, style, ..
             } => self.draw_icon(canvas, key, *rect, *style)?,
@@ -100,30 +79,7 @@ impl SkiaPainter<'_> {
                 content_signature,
                 ..
             } => {
-                let content_signature =
-                    lgui_assets::backend::resolved_content_signature(commands, *content_signature);
-                let key = format!(
-                    "composite:{}:{content_signature}:{}x{}:{:?}:{:?}",
-                    id.as_str(),
-                    rect.width().ceil(),
-                    rect.height().ceil(),
-                    spec.background,
-                    lgui_core::backend::compositing_shadow(spec)
-                );
-                let image = if let Some(image) = self.cache.get(&key) {
-                    image
-                } else {
-                    let image = self.render_layer(
-                        (rect.width(), rect.height()),
-                        commands,
-                        0.0,
-                        0.0,
-                        spec.background == CompositingLayerBackground::Opaque,
-                        lgui_core::backend::compositing_shadow(spec),
-                    )?;
-                    self.cache.insert(key, image)
-                };
-                draw_composited(canvas, &image, *rect, spec.opacity, spec.transform);
+                self.draw_compositing_layer(canvas, id, *rect, spec, commands, *content_signature)?
             }
             ScenePrimitive::StaticLayer {
                 id,
@@ -132,77 +88,7 @@ impl SkiaPainter<'_> {
                 commands,
                 child_signature,
                 ..
-            } => {
-                let cacheable = spec.cache_policy != RasterCachePolicy::Disabled;
-                let key = format!(
-                    "static:{}:{}:{}:{}x{}",
-                    id.as_str(),
-                    spec.revision,
-                    child_signature,
-                    rect.width().ceil(),
-                    rect.height().ceil()
-                );
-                let image = if cacheable {
-                    self.cache.get(&key)
-                } else {
-                    None
-                };
-                let image = match image {
-                    Some(image) => image,
-                    None => {
-                        let mut surface = layer_surface_with_options(
-                            rect.width(),
-                            rect.height(),
-                            self.cache.text_rendering,
-                        )?;
-                        let layer_canvas = surface.canvas();
-                        if spec.background == StaticLayerBackground::Opaque {
-                            layer_canvas.clear(SkColor::BLACK);
-                        } else {
-                            layer_canvas.clear(SkColor::TRANSPARENT);
-                        }
-                        if let StaticLayerSource::BakedAsset { key, fit }
-                        | StaticLayerSource::Hybrid {
-                            baked_base: Some(key),
-                            fit,
-                        } = spec.source
-                        {
-                            if let Some(base) =
-                                self.image(&ImageRequest::new(UiImageSource::Static(key)))?
-                            {
-                                draw_image(
-                                    layer_canvas,
-                                    &base,
-                                    UiRect::new(0.0, 0.0, rect.width(), rect.height()),
-                                    fit,
-                                    lgui_core::core::ImageSampling::default(),
-                                    None,
-                                );
-                            }
-                        }
-                        layer_canvas.save();
-                        layer_canvas.translate((-rect.left, -rect.top));
-                        self.draw_commands(layer_canvas, commands, Some(*rect))?;
-                        layer_canvas.restore();
-                        let image = surface.image_snapshot();
-                        if cacheable {
-                            self.cache.insert_with_policy(
-                                key,
-                                image,
-                                spec.cache_policy.retention().unwrap_or_default(),
-                                spec.cache_policy.priority().unwrap_or_default(),
-                            )
-                        } else {
-                            image
-                        }
-                    }
-                };
-                let destination = rect.translate(spec.offset_x, spec.offset_y);
-                let mut paint = Paint::default();
-                paint.set_alpha(spec.opacity);
-                let destination = sk_rect(destination);
-                canvas.draw_image_rect(image, None, &destination, &paint);
-            }
+            } => self.draw_static_layer(canvas, id, *rect, spec, commands, *child_signature)?,
             ScenePrimitive::ScrollRaster {
                 id,
                 viewport,
@@ -214,23 +100,185 @@ impl SkiaPainter<'_> {
                 self.draw_scroll_raster(canvas, id, *viewport, spec, commands, *child_signature)?
             }
             ScenePrimitive::Clip { rect, commands, .. } => {
-                canvas.save();
-                canvas.clip_rect(sk_rect(*rect), None, true);
-                self.draw_commands(canvas, commands, Some(*rect))?;
-                canvas.restore();
+                self.draw_clip(canvas, *rect, None, commands)?
             }
             ScenePrimitive::ClipPath {
                 rect,
                 path,
                 commands,
                 ..
-            } => {
-                canvas.save();
-                canvas.clip_path(&sk_path(path), None, true);
-                self.draw_commands(canvas, commands, Some(*rect))?;
-                canvas.restore();
+            } => self.draw_clip(canvas, *rect, Some(path), commands)?,
+        }
+        Ok(())
+    }
+
+    fn draw_image_primitive(
+        &mut self,
+        canvas: &Canvas,
+        rect: UiRect,
+        request: &ImageRequest,
+        fit: ImageFit,
+        blur: Option<BlurStyle>,
+    ) -> Result<(), String> {
+        let Some(image) = self.image(request)? else {
+            return Ok(());
+        };
+        match blur {
+            Some(blur) if blur.sigma() > 0.0 => {
+                let mut paint = Paint::default();
+                paint.set_alpha_f(blur.opacity.clamp(0.0, 1.0));
+                paint.set_image_filter(blur_image_filter(blur));
+                draw_image(
+                    canvas,
+                    &image,
+                    rect,
+                    fit,
+                    request.sampling_value(),
+                    Some(&paint),
+                );
+            }
+            _ => draw_image(canvas, &image, rect, fit, request.sampling_value(), None),
+        }
+        Ok(())
+    }
+
+    fn draw_compositing_layer(
+        &mut self,
+        canvas: &Canvas,
+        id: &lgui_core::core::UiId,
+        rect: UiRect,
+        spec: &lgui_core::core::CompositingLayerSpec,
+        commands: &[ScenePrimitive],
+        content_signature: u64,
+    ) -> Result<(), String> {
+        let content_signature =
+            lgui_assets::backend::resolved_content_signature(commands, content_signature);
+        let key = format!(
+            "composite:{}:{content_signature}:{}x{}:{:?}:{:?}",
+            id.as_str(),
+            rect.width().ceil(),
+            rect.height().ceil(),
+            spec.background,
+            lgui_core::backend::compositing_shadow(spec)
+        );
+        let image = if let Some(image) = self.cache.get(&key) {
+            image
+        } else {
+            let image = self.render_layer(
+                (rect.width(), rect.height()),
+                commands,
+                0.0,
+                0.0,
+                spec.background == CompositingLayerBackground::Opaque,
+                lgui_core::backend::compositing_shadow(spec),
+            )?;
+            self.cache.insert(key, image)
+        };
+        draw_composited(canvas, &image, rect, spec.opacity, spec.transform);
+        Ok(())
+    }
+
+    fn draw_static_layer(
+        &mut self,
+        canvas: &Canvas,
+        id: &lgui_core::core::UiId,
+        rect: UiRect,
+        spec: &lgui_core::core::StaticLayerSpec,
+        commands: &[ScenePrimitive],
+        child_signature: u64,
+    ) -> Result<(), String> {
+        let cacheable = spec.cache_policy != RasterCachePolicy::Disabled;
+        let key = format!(
+            "static:{}:{}:{}:{}x{}",
+            id.as_str(),
+            spec.revision,
+            child_signature,
+            rect.width().ceil(),
+            rect.height().ceil()
+        );
+        let cached = if cacheable {
+            self.cache.get(&key)
+        } else {
+            None
+        };
+        let image = match cached {
+            Some(image) => image,
+            None => {
+                let image = self.render_static_layer(rect, spec, commands)?;
+                if cacheable {
+                    self.cache.insert_with_policy(
+                        key,
+                        image,
+                        spec.cache_policy.retention().unwrap_or_default(),
+                        spec.cache_policy.priority().unwrap_or_default(),
+                    )
+                } else {
+                    image
+                }
+            }
+        };
+        let destination = rect.translate(spec.offset_x, spec.offset_y);
+        let mut paint = Paint::default();
+        paint.set_alpha(spec.opacity);
+        let destination = sk_rect(destination);
+        canvas.draw_image_rect(image, None, &destination, &paint);
+        Ok(())
+    }
+
+    /// Rasterizes a static layer: optional baked base image, then the layer's commands.
+    fn render_static_layer(
+        &mut self,
+        rect: UiRect,
+        spec: &lgui_core::core::StaticLayerSpec,
+        commands: &[ScenePrimitive],
+    ) -> Result<Image, String> {
+        let mut surface =
+            layer_surface_with_options(rect.width(), rect.height(), self.cache.text_rendering)?;
+        let layer_canvas = surface.canvas();
+        if spec.background == StaticLayerBackground::Opaque {
+            layer_canvas.clear(SkColor::BLACK);
+        } else {
+            layer_canvas.clear(SkColor::TRANSPARENT);
+        }
+        if let StaticLayerSource::BakedAsset { key, fit }
+        | StaticLayerSource::Hybrid {
+            baked_base: Some(key),
+            fit,
+        } = spec.source
+        {
+            if let Some(base) = self.image(&ImageRequest::new(UiImageSource::Static(key)))? {
+                draw_image(
+                    layer_canvas,
+                    &base,
+                    UiRect::new(0.0, 0.0, rect.width(), rect.height()),
+                    fit,
+                    lgui_core::core::ImageSampling::default(),
+                    None,
+                );
             }
         }
+        layer_canvas.save();
+        layer_canvas.translate((-rect.left, -rect.top));
+        self.draw_commands(layer_canvas, commands, Some(rect))?;
+        layer_canvas.restore();
+        Ok(surface.image_snapshot())
+    }
+
+    /// Draws `commands` clipped to `rect`, or to `path` when one is given.
+    fn draw_clip(
+        &mut self,
+        canvas: &Canvas,
+        rect: UiRect,
+        path: Option<&UiPath>,
+        commands: &[ScenePrimitive],
+    ) -> Result<(), String> {
+        canvas.save();
+        match path {
+            Some(path) => canvas.clip_path(&sk_path(path), None, true),
+            None => canvas.clip_rect(sk_rect(rect), None, true),
+        };
+        self.draw_commands(canvas, commands, Some(rect))?;
+        canvas.restore();
         Ok(())
     }
 
