@@ -44,6 +44,8 @@ pub(super) fn translate_command(command: &ScenePrimitive, dx: f32, dy: f32) -> S
     translate_command_with_policy(command, dx, dy, NestedStaticLayerPolicy::Translate)
 }
 
+/// One arm per `ScenePrimitive` variant that rebuilds the primitive with translated geometry.
+/// Long by variant count only; keep new arms short.
 fn translate_command_with_policy(
     command: &ScenePrimitive,
     dx: f32,

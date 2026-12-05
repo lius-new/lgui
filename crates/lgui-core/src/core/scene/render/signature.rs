@@ -8,6 +8,8 @@ pub(super) fn command_signature(commands: &[ScenePrimitive]) -> u64 {
     hasher.finish()
 }
 
+/// One arm per `ScenePrimitive` variant, each hashing that variant's fields. The function is long
+/// by variant count only; keep new arms short and add helpers for shared field groups.
 pub(super) fn command_signature_part(command: &ScenePrimitive, hasher: &mut DefaultHasher) {
     match command {
         ScenePrimitive::Rect {
