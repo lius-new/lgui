@@ -100,82 +100,15 @@ fn flex(
     let available = rect_size(bounds);
     let extent = main(available, spec.axis);
     let gap = length(spec.gap);
-    let base: Vec<f32> = nodes
-        .iter()
-        .zip(measured)
-        .map(|(n, sz)| {
-            bounded(
-                n,
-                match n.layout_item.flex.basis {
-                    Dimension::Points(v) => v,
-                    Dimension::Percent(v) => extent * length(v),
-                    Dimension::Content => {
-                        main(measure_content(tree, n, available, *sz, cache), spec.axis)
-                    }
-                    Dimension::Auto => main(*sz, spec.axis),
-                },
-                spec.axis,
-            )
-        })
-        .collect();
-    let mut lines: Vec<Vec<usize>> = vec![Vec::new()];
-    let mut used = 0.0;
-    for (index, value) in base.iter().enumerate() {
-        if spec.wrap && !lines.last().unwrap().is_empty() && used + gap + value > extent {
-            lines.push(Vec::new());
-            used = 0.0;
-        }
-        if !lines.last().unwrap().is_empty() {
-            used += gap;
-        }
-        lines.last_mut().unwrap().push(index);
-        used += value;
-    }
+    let base = flex_base_sizes(tree, nodes, measured, available, spec, cache);
+    let lines = flex_lines(&base, gap, extent, spec.wrap);
     let mut rects = vec![UiRect::new(0.0, 0.0, 0.0, 0.0); nodes.len()];
     let mut cross_cursor = 0.0;
     for line in lines {
         if line.is_empty() {
             continue;
         }
-        let mut widths: Vec<f32> = line.iter().map(|i| base[*i]).collect();
-        let mut frozen = vec![false; line.len()];
-        for _ in 0..=line.len() {
-            let free =
-                extent - gap * line.len().saturating_sub(1) as f32 - widths.iter().sum::<f32>();
-            let weights: Vec<_> = line
-                .iter()
-                .enumerate()
-                .map(|(j, i)| {
-                    if frozen[j] {
-                        0.0
-                    } else if free >= 0.0 {
-                        length(nodes[*i].layout_item.flex.grow)
-                    } else {
-                        length(nodes[*i].layout_item.flex.shrink) * base[*i]
-                    }
-                })
-                .collect();
-            let total: f32 = weights.iter().sum();
-            if total <= 0.0 || free.abs() < 0.001 {
-                break;
-            }
-            let mut hit_limit = false;
-            for (j, i) in line.iter().enumerate() {
-                if weights[j] == 0.0 {
-                    continue;
-                }
-                let proposed = widths[j] + free * weights[j] / total;
-                let next = bounded(nodes[*i], proposed, spec.axis);
-                if (next - proposed).abs() > 0.001 {
-                    frozen[j] = true;
-                    hit_limit = true;
-                }
-                widths[j] = next;
-            }
-            if !hit_limit {
-                break;
-            }
-        }
+        let widths = flex_resolve_widths(nodes, &base, &line, extent, gap, spec.axis);
         let line_cross = if spec.wrap {
             line.iter()
                 .map(|i| cross(measured[*i], spec.axis))
@@ -197,31 +130,15 @@ fn flex(
         };
         for (j, i) in line.iter().enumerate() {
             let align = nodes[*i].layout_item.flex.align_self.unwrap_or(spec.align);
-            let mut desired = size(widths[j], cross(measured[*i], spec.axis), spec.axis);
-            if let Some(s) = nodes[*i].size_constraints {
-                let cross_dim = if spec.axis == Axis::Horizontal {
-                    s.height
-                } else {
-                    s.width
-                };
-                if align == Align::Stretch && matches!(cross_dim, Dimension::Auto) {
-                    desired = size(widths[j], line_cross, spec.axis);
-                }
-                let constrained = if spec.axis == Axis::Horizontal {
-                    SizeConstraints {
-                        width: Dimension::Points(widths[j]),
-                        ..s
-                    }
-                } else {
-                    SizeConstraints {
-                        height: Dimension::Points(widths[j]),
-                        ..s
-                    }
-                };
-                desired = constrained.resolve(available, desired, measured[*i]);
-            } else if align == Align::Stretch {
-                desired = size(widths[j], line_cross, spec.axis);
-            }
+            let desired = flex_item_size(
+                nodes[*i],
+                measured[*i],
+                widths[j],
+                line_cross,
+                available,
+                align,
+                spec.axis,
+            );
             let offset = match align {
                 Align::Center => (line_cross - cross(desired, spec.axis)) / 2.0,
                 Align::End => line_cross - cross(desired, spec.axis),
@@ -238,6 +155,142 @@ fn flex(
         cross_cursor += line_cross + gap;
     }
     rects
+}
+
+/// Each item's clamped flex basis along the main axis.
+fn flex_base_sizes(
+    tree: &HostTree,
+    nodes: &[&UiNode],
+    measured: &[Size],
+    available: Size,
+    spec: FlexLayout,
+    cache: &mut MeasurementCache,
+) -> Vec<f32> {
+    let extent = main(available, spec.axis);
+    nodes
+        .iter()
+        .zip(measured)
+        .map(|(n, sz)| {
+            bounded(
+                n,
+                match n.layout_item.flex.basis {
+                    Dimension::Points(v) => v,
+                    Dimension::Percent(v) => extent * length(v),
+                    Dimension::Content => {
+                        main(measure_content(tree, n, available, *sz, cache), spec.axis)
+                    }
+                    Dimension::Auto => main(*sz, spec.axis),
+                },
+                spec.axis,
+            )
+        })
+        .collect()
+}
+
+/// Breaks items into lines; without wrapping everything shares one line.
+fn flex_lines(base: &[f32], gap: f32, extent: f32, wrap: bool) -> Vec<Vec<usize>> {
+    let mut lines: Vec<Vec<usize>> = vec![Vec::new()];
+    let mut used = 0.0;
+    for (index, value) in base.iter().enumerate() {
+        if wrap && !lines.last().unwrap().is_empty() && used + gap + value > extent {
+            lines.push(Vec::new());
+            used = 0.0;
+        }
+        if !lines.last().unwrap().is_empty() {
+            used += gap;
+        }
+        lines.last_mut().unwrap().push(index);
+        used += value;
+    }
+    lines
+}
+
+/// Distributes free space (or the shortfall) across a line, freezing items that hit a limit.
+fn flex_resolve_widths(
+    nodes: &[&UiNode],
+    base: &[f32],
+    line: &[usize],
+    extent: f32,
+    gap: f32,
+    axis: Axis,
+) -> Vec<f32> {
+    let mut widths: Vec<f32> = line.iter().map(|i| base[*i]).collect();
+    let mut frozen = vec![false; line.len()];
+    for _ in 0..=line.len() {
+        let free = extent - gap * line.len().saturating_sub(1) as f32 - widths.iter().sum::<f32>();
+        let weights: Vec<_> = line
+            .iter()
+            .enumerate()
+            .map(|(j, i)| {
+                if frozen[j] {
+                    0.0
+                } else if free >= 0.0 {
+                    length(nodes[*i].layout_item.flex.grow)
+                } else {
+                    length(nodes[*i].layout_item.flex.shrink) * base[*i]
+                }
+            })
+            .collect();
+        let total: f32 = weights.iter().sum();
+        if total <= 0.0 || free.abs() < 0.001 {
+            break;
+        }
+        let mut hit_limit = false;
+        for (j, i) in line.iter().enumerate() {
+            if weights[j] == 0.0 {
+                continue;
+            }
+            let proposed = widths[j] + free * weights[j] / total;
+            let next = bounded(nodes[*i], proposed, axis);
+            if (next - proposed).abs() > 0.001 {
+                frozen[j] = true;
+                hit_limit = true;
+            }
+            widths[j] = next;
+        }
+        if !hit_limit {
+            break;
+        }
+    }
+    widths
+}
+
+/// The final size of one flex item: its resolved main size plus its cross size.
+fn flex_item_size(
+    node: &UiNode,
+    measured: Size,
+    width: f32,
+    line_cross: f32,
+    available: Size,
+    align: Align,
+    axis: Axis,
+) -> Size {
+    let mut desired = size(width, cross(measured, axis), axis);
+    if let Some(s) = node.size_constraints {
+        let cross_dim = if axis == Axis::Horizontal {
+            s.height
+        } else {
+            s.width
+        };
+        if align == Align::Stretch && matches!(cross_dim, Dimension::Auto) {
+            desired = size(width, line_cross, axis);
+        }
+        let constrained = if axis == Axis::Horizontal {
+            SizeConstraints {
+                width: Dimension::Points(width),
+                ..s
+            }
+        } else {
+            SizeConstraints {
+                height: Dimension::Points(width),
+                ..s
+            }
+        };
+        desired = constrained.resolve(available, desired, measured);
+    } else if align == Align::Stretch {
+        desired = size(width, line_cross, axis);
+    }
+    desired
 }
 
 fn dock(nodes: &[&UiNode], sizes: &[Size], mut remaining: UiRect, gap: f32) -> Vec<UiRect> {
@@ -507,102 +560,9 @@ pub(super) fn intrinsic(
         .collect();
     let content = match &node.layout {
         LayoutSpec::None => return None,
-        LayoutSpec::Flex(f) => {
-            let mut m: f32 = 0.0;
-            let mut c: f32 = 0.0;
-            let mut total_cross: f32 = 0.0;
-            let mut widest: f32 = 0.0;
-            for (node, s) in children.iter().zip(measured) {
-                let next = bounded(
-                    node,
-                    match node.layout_item.flex.basis {
-                        Dimension::Points(v) => v,
-                        Dimension::Percent(v) => main(inner, f.axis) * length(v),
-                        Dimension::Content => {
-                            main(measure_content(tree, node, inner, s, cache), f.axis)
-                        }
-                        Dimension::Auto => main(s, f.axis),
-                    },
-                    f.axis,
-                );
-                if f.wrap && m > 0.0 && m + length(f.gap) + next > main(inner, f.axis) {
-                    widest = widest.max(m);
-                    total_cross += c + length(f.gap);
-                    m = 0.0;
-                    c = 0.0;
-                }
-                if m > 0.0 {
-                    m += length(f.gap);
-                }
-                m += next;
-                c = c.max(cross(s, f.axis));
-            }
-            size(widest.max(m), total_cross + c, f.axis)
-        }
-        LayoutSpec::Grid(g) => {
-            let columns = g.columns.len().max(1);
-            let (cells, rows) = grid_cells(&children, columns, g.rows.len());
-            let widths: Vec<_> = cells
-                .iter()
-                .zip(&measured)
-                .map(|(&(c, _, span, _), s)| (c, span, s.width))
-                .collect();
-            let heights: Vec<_> = cells
-                .iter()
-                .zip(&measured)
-                .map(|(&(_, r, _, span), s)| (r, span, s.height))
-                .collect();
-            Size::new(
-                tracks(
-                    &g.columns,
-                    columns,
-                    &widths,
-                    inner.width,
-                    length(g.gap.width),
-                    false,
-                )
-                .iter()
-                .sum::<f32>()
-                    + length(g.gap.width) * (columns - 1) as f32,
-                tracks(
-                    &g.rows,
-                    rows,
-                    &heights,
-                    inner.height,
-                    length(g.gap.height),
-                    false,
-                )
-                .iter()
-                .sum::<f32>()
-                    + length(g.gap.height) * (rows - 1) as f32,
-            )
-        }
-        LayoutSpec::Dock { gap, .. } => {
-            let gap = match gap {
-                Dimension::Points(v) => length(*v),
-                _ => 0.0,
-            };
-            let mut edges = Size::default();
-            let mut fill = Size::default();
-            for (i, (n, s)) in children.iter().zip(measured).enumerate() {
-                let gap = if i + 1 < children.len() { gap } else { 0.0 };
-                match n.layout_item.dock {
-                    DockSide::Top | DockSide::Bottom => {
-                        edges.height += s.height + gap;
-                        fill.width = fill.width.max(s.width);
-                    }
-                    DockSide::Left | DockSide::Right => {
-                        edges.width += s.width + gap;
-                        fill.height = fill.height.max(s.height);
-                    }
-                    DockSide::Fill => {
-                        fill.width = fill.width.max(s.width);
-                        fill.height = fill.height.max(s.height);
-                    }
-                }
-            }
-            Size::new(edges.width + fill.width, edges.height + fill.height)
-        }
+        LayoutSpec::Flex(f) => flex_intrinsic(tree, f, &children, &measured, inner, cache),
+        LayoutSpec::Grid(g) => grid_intrinsic(g, &children, &measured, inner),
+        LayoutSpec::Dock { gap, .. } => dock_intrinsic(gap, &children, &measured),
     };
     Some(
         Size::new(
@@ -611,4 +571,108 @@ pub(super) fn intrinsic(
         )
         .normalized(),
     )
+}
+
+fn flex_intrinsic(
+    tree: &HostTree,
+    f: &FlexLayout,
+    children: &[&UiNode],
+    measured: &[Size],
+    inner: Size,
+    cache: &mut MeasurementCache,
+) -> Size {
+    let mut m: f32 = 0.0;
+    let mut c: f32 = 0.0;
+    let mut total_cross: f32 = 0.0;
+    let mut widest: f32 = 0.0;
+    for (node, s) in children.iter().zip(measured.iter().copied()) {
+        let next = bounded(
+            node,
+            match node.layout_item.flex.basis {
+                Dimension::Points(v) => v,
+                Dimension::Percent(v) => main(inner, f.axis) * length(v),
+                Dimension::Content => main(measure_content(tree, node, inner, s, cache), f.axis),
+                Dimension::Auto => main(s, f.axis),
+            },
+            f.axis,
+        );
+        if f.wrap && m > 0.0 && m + length(f.gap) + next > main(inner, f.axis) {
+            widest = widest.max(m);
+            total_cross += c + length(f.gap);
+            m = 0.0;
+            c = 0.0;
+        }
+        if m > 0.0 {
+            m += length(f.gap);
+        }
+        m += next;
+        c = c.max(cross(s, f.axis));
+    }
+    size(widest.max(m), total_cross + c, f.axis)
+}
+
+fn grid_intrinsic(g: &GridLayout, children: &[&UiNode], measured: &[Size], inner: Size) -> Size {
+    let columns = g.columns.len().max(1);
+    let (cells, rows) = grid_cells(children, columns, g.rows.len());
+    let widths: Vec<_> = cells
+        .iter()
+        .zip(measured)
+        .map(|(&(c, _, span, _), s)| (c, span, s.width))
+        .collect();
+    let heights: Vec<_> = cells
+        .iter()
+        .zip(measured)
+        .map(|(&(_, r, _, span), s)| (r, span, s.height))
+        .collect();
+    Size::new(
+        tracks(
+            &g.columns,
+            columns,
+            &widths,
+            inner.width,
+            length(g.gap.width),
+            false,
+        )
+        .iter()
+        .sum::<f32>()
+            + length(g.gap.width) * (columns - 1) as f32,
+        tracks(
+            &g.rows,
+            rows,
+            &heights,
+            inner.height,
+            length(g.gap.height),
+            false,
+        )
+        .iter()
+        .sum::<f32>()
+            + length(g.gap.height) * (rows - 1) as f32,
+    )
+}
+
+fn dock_intrinsic(gap: &Dimension, children: &[&UiNode], measured: &[Size]) -> Size {
+    let gap = match gap {
+        Dimension::Points(v) => length(*v),
+        _ => 0.0,
+    };
+    let mut edges = Size::default();
+    let mut fill = Size::default();
+    for (i, (n, s)) in children.iter().zip(measured.iter().copied()).enumerate() {
+        let gap = if i + 1 < children.len() { gap } else { 0.0 };
+        match n.layout_item.dock {
+            DockSide::Top | DockSide::Bottom => {
+                edges.height += s.height + gap;
+                fill.width = fill.width.max(s.width);
+            }
+            DockSide::Left | DockSide::Right => {
+                edges.width += s.width + gap;
+                fill.height = fill.height.max(s.height);
+            }
+            DockSide::Fill => {
+                fill.width = fill.width.max(s.width);
+                fill.height = fill.height.max(s.height);
+            }
+        }
+    }
+    Size::new(edges.width + fill.width, edges.height + fill.height)
 }
