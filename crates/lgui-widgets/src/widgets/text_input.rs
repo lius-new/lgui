@@ -710,319 +710,350 @@ fn caret_rect(
         .and_then(|l| l.caret_rect(index))
         .or_else(|| layout("M", bounds, style, mode.multiline).and_then(|l| l.caret_rect(0)))
 }
+/// The model, measured geometry and callbacks every input handler works on.
+#[derive(Clone)]
+struct InputHandle {
+    model: WidgetValue<TextInputModel>,
+    geometry: Arc<Mutex<InputGeometry>>,
+    mode: InputMode,
+    changed: Option<Changed>,
+    selected: Option<Selected>,
+}
+impl InputHandle {
+    fn keep_visible(&self, next: &mut TextInputModel) {
+        keep_visible(
+            next,
+            &self.geometry.lock().expect("input geometry poisoned"),
+            self.mode.multiline,
+            self.mode.password,
+        );
+    }
+    fn commit(&self, before: TextInputModel, next: TextInputModel) {
+        commit(&self.model, before, next, &self.changed, &self.selected);
+    }
+    /// Replaces the selection with typed text.
+    fn edit(&self, text: &str) {
+        let before = self.model.get();
+        let mut next = before.clone();
+        next.replace_selection(&normalize_line_breaks(text, self.mode.multiline));
+        self.keep_visible(&mut next);
+        self.commit(before, next);
+    }
+    /// Applies a key press; returns whether it was consumed.
+    fn key(&self, key: &KeyboardEvent, clipboard: &TextClipboard) -> bool {
+        let before = self.model.get();
+        if !before.preedit.is_empty() {
+            return false;
+        }
+        let mut next = before.clone();
+        next.select(next.anchor, next.cursor);
+        let handled = apply_key(&mut next, key, self.mode, clipboard, &self.geometry);
+        if handled {
+            self.keep_visible(&mut next);
+            self.commit(before, next);
+        }
+        handled
+    }
+    fn scroll(&self, delta: WheelDelta) {
+        let geo = self.geometry.lock().expect("input geometry poisoned");
+        let factor = if delta.unit == WheelUnit::Lines {
+            48.0
+        } else {
+            1.0
+        };
+        let multiline = self.mode.multiline;
+        self.model.update(|m| {
+            if let Some(l) = &geo.layout {
+                if multiline {
+                    m.scroll.y = (m.scroll.y - delta.y * factor)
+                        .clamp(0.0, (l.height - geo.inner.height()).max(0.0));
+                } else {
+                    m.scroll.x = (m.scroll.x - (delta.x + delta.y) * factor)
+                        .clamp(0.0, (l.width - geo.inner.width()).max(0.0));
+                }
+            }
+        });
+    }
+    fn compose(&self, text: &str, cursor: Option<Range<usize>>) {
+        if self.mode.read_only {
+            return;
+        }
+        self.model.update(|m| {
+            m.preedit = text.to_owned();
+            m.preedit_cursor = cursor;
+            self.keep_visible(m);
+        });
+    }
+    fn end_composition(&self) {
+        self.model.update(|m| {
+            m.preedit.clear();
+            m.preedit_cursor = None;
+        });
+    }
+    fn focus(&self) {
+        self.model.update(|m| {
+            m.focused = true;
+            self.keep_visible(m);
+        });
+    }
+    fn blur(&self) {
+        self.model.update(|m| {
+            m.focused = false;
+            m.preedit.clear();
+        });
+    }
+    /// The `input.set_value` semantic action: replaces the whole text.
+    fn set_value(&self, action: &UiAction) {
+        if self.mode.read_only {
+            return;
+        }
+        let before = self.model.get();
+        let mut next = before.clone();
+        next.select_all();
+        let value = action.payload_value().unwrap_or_default();
+        next.replace_selection(&normalize_line_breaks(value, self.mode.multiline));
+        self.commit(before, next);
+    }
+    fn pointer(&self, action: &UiAction, origin: UiRect, extend: bool) {
+        select_at(
+            &self.model,
+            &self.geometry,
+            action,
+            origin,
+            extend,
+            self.mode.password,
+            &self.selected,
+        );
+    }
+}
+/// What the render pass needs besides the handle.
+struct InputPaint {
+    rect: UiRect,
+    placeholder: String,
+    placeholder_style: Option<TextStyle>,
+    caret_color: Option<Color>,
+    selection_color: Option<Color>,
+    style: Option<(VisualStyle, TextStyle)>,
+    label: Option<String>,
+    identity: Option<UiId>,
+}
+impl InputPaint {
+    /// Selection highlights, text and caret clipped to the padded inner rect.
+    fn content(
+        &self,
+        cx: &ElementRenderCx<'_, '_, '_>,
+        tokens: &crate::theme::ThemeTokens,
+        m: &TextInputModel,
+        text_style: TextStyle,
+        mode: InputMode,
+        geometry: &Mutex<InputGeometry>,
+    ) -> (UiElement, Option<UiRect>) {
+        let padding = (tokens.spacing.sm.max(0) as f32)
+            .min(self.rect.width().max(0.0) / 2.0)
+            .min(self.rect.height().max(0.0) / 2.0);
+        let inner = self.rect.inset(EdgeInsets::all(padding));
+        let value = display(m, mode.password);
+        let bounds = inner.translate(-m.scroll.x, -m.scroll.y);
+        let mut content = UiElement::clip(cx.auto_id(), inner, 0.0, 0.0);
+        let measured = layout(&value, bounds, text_style, mode.multiline);
+        *geometry.lock().expect("input geometry poisoned") = InputGeometry {
+            inner,
+            style: text_style,
+            layout: measured.clone(),
+        };
+        if let Some(l) = &measured {
+            let (highlights, underlines) = selection_areas(l, m, mode.password);
+            for area in highlights {
+                content = content.child(UiElement::panel(
+                    cx.auto_id(),
+                    area,
+                    VisualStyle::filled(self.selection_color.unwrap_or(tokens.colors.accent))
+                        .alpha(80),
+                ));
+            }
+            for area in underlines {
+                content = content.child(UiElement::panel(
+                    cx.auto_id(),
+                    UiRect::new(area.left, area.bottom - 1.0, area.right, area.bottom),
+                    VisualStyle::filled(tokens.colors.accent),
+                ));
+            }
+        }
+        let (value, shown_style) = if value.is_empty() {
+            let style = self.placeholder_style.unwrap_or(text_style);
+            (
+                self.placeholder.clone(),
+                wrap_for_multiline(style, mode.multiline),
+            )
+        } else {
+            (value, text_style)
+        };
+        // The drawn text must span every wrapped row the layout measures; a
+        // scrolled `bounds` would otherwise cut off the last rows while the
+        // caret is still placed on them.
+        let text_bounds = text_draw_bounds(measured.as_ref(), bounds, inner, mode.multiline);
+        content = content.child(
+            UiElement::text(cx.auto_id(), text_bounds, value, shown_style).paint_bounds(inner),
+        );
+        let mut caret = None;
+        if m.focused
+            && let Some(rect) = caret_rect(m, measured.as_ref(), bounds, text_style, mode)
+        {
+            caret = Some(rect);
+            content = content.child(UiElement::panel(
+                cx.auto_id(),
+                UiRect::new(rect.left, rect.top, rect.left + 1.0, rect.bottom),
+                VisualStyle::filled(self.caret_color.unwrap_or(tokens.colors.accent)),
+            ));
+        }
+        (content, caret)
+    }
+}
+impl InputPaint {
+    fn render(self, cx: ElementRenderCx<'_, '_, '_>, handle: InputHandle) -> UiElement {
+        let mode = handle.mode;
+        let id = self.identity.clone().unwrap_or_else(|| cx.id.clone());
+        cx.context
+            .component_state_mut(&id, |_: &mut InputActions| {});
+        let tokens = cx
+            .try_use_context::<ThemeContext>()
+            .map(|t| *t.tokens())
+            .unwrap_or_default();
+        let default = TextStyle::new(
+            tokens.colors.text,
+            tokens.typography.body_size.abs() as f32,
+            tokens.typography.body_weight as i32,
+        );
+        let (panel, text_style) = self.style.unwrap_or((
+            VisualStyle::filled(tokens.colors.surface_interactive)
+                .radius(tokens.radii.medium as f32),
+            default,
+        ));
+        let text_style = wrap_for_multiline(text_style, mode.multiline);
+        let mut m = handle.model.get();
+        m.select(m.anchor, m.cursor);
+        let semantics = input_semantics(&m, self.label.clone(), mode);
+        let (content, caret) = self.content(&cx, &tokens, &m, text_style, mode, &handle.geometry);
+        let mut root = UiElement::panel(id, self.rect, panel)
+            .interaction(InteractionRole::Custom("text-input"))
+            .cursor(CursorIcon::Text)
+            .semantics(semantics)
+            .event_policy(EventPolicy {
+                hover: true,
+                press: true,
+                focus: true,
+            });
+        if let Some(caret) = caret {
+            root = root.ime_cursor_rect(caret);
+        }
+        let rect = self.rect;
+        let (set, down, drag) = (handle.clone(), handle.clone(), handle);
+        root.child(content)
+            .on_action("input.set_value", move |_, action| set.set_value(action))
+            .on_action("input.pointer_down", move |_, action| {
+                down.pointer(action, rect, false)
+            })
+            .on_action("input.pointer_drag", move |_, action| {
+                drag.pointer(action, rect, true)
+            })
+    }
+}
+/// Wraps a user callback so the identified-event stream sees the same value.
+fn notify_changed(
+    changed: Option<Changed>,
+    identified: Option<Identified>,
+    name: Option<Arc<str>>,
+) -> Option<Changed> {
+    Some(Arc::new(move |value| {
+        if let Some(f) = &changed {
+            f(value.clone());
+        }
+        if let (Some(f), Some(name)) = (&identified, &name) {
+            f(IdentifiedEvent {
+                node: name.clone(),
+                payload: UiEventPayload::Change { value: Some(value) },
+            });
+        }
+    }))
+}
+fn notify_selected(
+    selected: Option<Selected>,
+    identified: Option<Identified>,
+    name: Option<Arc<str>>,
+) -> Option<Selected> {
+    Some(Arc::new(move |range| {
+        if let Some(f) = &selected {
+            f(range.clone());
+        }
+        if let (Some(f), Some(name)) = (&identified, &name) {
+            f(IdentifiedEvent {
+                node: name.clone(),
+                payload: UiEventPayload::Selection { range },
+            });
+        }
+    }))
+}
 impl From<TextInput> for Element {
     fn from(w: TextInput) -> Self {
-        let TextInput {
-            rect,
-            model,
-            multiline,
-            read_only,
-            password,
-            placeholder,
-            placeholder_style,
-            caret_color,
-            selection_color,
-            clipboard,
-            changed,
-            selected,
-            style,
-            public_id,
-            identified,
-            identity,
-            label,
-        } = w;
         let mode = InputMode {
-            multiline,
-            read_only,
-            password,
+            multiline: w.multiline,
+            read_only: w.read_only,
+            password: w.password,
         };
-        let changes = identified.clone();
-        let name = public_id.clone();
-        let changed: Option<Changed> = Some(Arc::new(move |value| {
-            if let Some(f) = &changed {
-                f(value.clone());
-            }
-            if let (Some(f), Some(name)) = (&changes, &name) {
-                f(IdentifiedEvent {
-                    node: name.clone(),
-                    payload: UiEventPayload::Change { value: Some(value) },
-                });
-            }
-        }));
-        let name = public_id.clone();
-        let selected: Option<Selected> = Some(Arc::new(move |range| {
-            if let Some(f) = &selected {
-                f(range.clone());
-            }
-            if let (Some(f), Some(name)) = (&identified, &name) {
-                f(IdentifiedEvent {
-                    node: name.clone(),
-                    payload: UiEventPayload::Selection { range },
-                });
-            }
-        }));
-        let drawing = model.clone();
-        let selection_model = model.clone();
-        let dragging = model.clone();
-        let key_model = model.clone();
-        let composing = model.clone();
-        let focus_model = model.clone();
-        let blur_model = model.clone();
-        let on_edit = changed.clone();
-        let on_select = selected.clone();
-        let key_changed = changed.clone();
-        let key_selected = selected.clone();
-        let click_selected = selected.clone();
-        let geometry = Arc::new(Mutex::new(InputGeometry {
-            inner: rect.inset(EdgeInsets::all(6.0)),
-            style: style.map_or(TextStyle::new(Color::WHITE, 14.0, 400), |(_, s)| s),
-            layout: None,
-        }));
-        let paint_geometry = geometry.clone();
-        let edit_geometry = geometry.clone();
-        let key_geometry = geometry.clone();
-        let mouse_geometry = geometry.clone();
-        let drag_geometry = geometry.clone();
-        let composition_geometry = geometry.clone();
-        let wheel_geometry = geometry.clone();
-        let focus_geometry = geometry;
-        let scrolling = model.clone();
-        let semantic_model = model.clone();
-        let semantic_changed = changed.clone();
-        let semantic_selected = selected.clone();
-        let element = Element::new(move |cx| {
-            let id = identity.unwrap_or_else(|| cx.id.clone());
-            cx.context
-                .component_state_mut(&id, |_: &mut InputActions| {});
-            let tokens = cx
-                .try_use_context::<ThemeContext>()
-                .map(|t| *t.tokens())
-                .unwrap_or_default();
-            let default = TextStyle::new(
-                tokens.colors.text,
-                tokens.typography.body_size.abs() as f32,
-                tokens.typography.body_weight as i32,
-            );
-            let (panel, mut text_style) = style.unwrap_or((
-                VisualStyle::filled(tokens.colors.surface_interactive)
-                    .radius(tokens.radii.medium as f32),
-                default,
-            ));
-            text_style = wrap_for_multiline(text_style, multiline);
-            let padding = (tokens.spacing.sm.max(0) as f32)
-                .min(rect.width().max(0.0) / 2.0)
-                .min(rect.height().max(0.0) / 2.0);
-            let inner = rect.inset(EdgeInsets::all(padding));
-            let mut m = drawing.get();
-            m.select(m.anchor, m.cursor);
-            let value = display(&m, password);
-            let semantics = input_semantics(&m, label, mode);
-            let mut root = UiElement::panel(id, rect, panel)
-                .interaction(InteractionRole::Custom("text-input"))
-                .cursor(CursorIcon::Text)
-                .semantics(semantics)
-                .event_policy(EventPolicy {
-                    hover: true,
-                    press: true,
-                    focus: true,
-                });
-            let bounds = inner.translate(-m.scroll.x, -m.scroll.y);
-            let mut content = UiElement::clip(cx.auto_id(), inner, 0.0, 0.0);
-            let measured = layout(&value, bounds, text_style, multiline);
-            *paint_geometry.lock().expect("input geometry poisoned") = InputGeometry {
-                inner,
-                style: text_style,
-                layout: measured.clone(),
-            };
-            if let Some(l) = &measured {
-                let (highlights, underlines) = selection_areas(l, &m, password);
-                for area in highlights {
-                    content = content.child(UiElement::panel(
-                        cx.auto_id(),
-                        area,
-                        VisualStyle::filled(selection_color.unwrap_or(tokens.colors.accent))
-                            .alpha(80),
-                    ));
+        let handle = InputHandle {
+            model: w.model,
+            geometry: Arc::new(Mutex::new(InputGeometry {
+                inner: w.rect.inset(EdgeInsets::all(6.0)),
+                style: w
+                    .style
+                    .map_or(TextStyle::new(Color::WHITE, 14.0, 400), |(_, s)| s),
+                layout: None,
+            })),
+            mode,
+            changed: notify_changed(w.changed, w.identified.clone(), w.public_id.clone()),
+            selected: notify_selected(w.selected, w.identified, w.public_id.clone()),
+        };
+        let paint = InputPaint {
+            rect: w.rect,
+            placeholder: w.placeholder,
+            placeholder_style: w.placeholder_style,
+            caret_color: w.caret_color,
+            selection_color: w.selection_color,
+            style: w.style,
+            label: w.label,
+            identity: w.identity,
+        };
+        let clipboard = w.clipboard;
+        let (render, edit, key, wheel) = (
+            handle.clone(),
+            handle.clone(),
+            handle.clone(),
+            handle.clone(),
+        );
+        let (compose, end, focus, blur) = (handle.clone(), handle.clone(), handle.clone(), handle);
+        let element = Element::new(move |cx| paint.render(cx, render))
+            .on_input(move |cx, text| {
+                if !edit.mode.read_only {
+                    cx.prevent_default();
+                    edit.edit(text);
                 }
-                for area in underlines {
-                    content = content.child(UiElement::panel(
-                        cx.auto_id(),
-                        UiRect::new(area.left, area.bottom - 1.0, area.right, area.bottom),
-                        VisualStyle::filled(tokens.colors.accent),
-                    ));
+            })
+            .on_key_down(move |cx, event| {
+                if event.state == KeyState::Down && key.key(event, &clipboard) {
+                    cx.prevent_default();
                 }
-            }
-            let showing_placeholder = value.is_empty();
-            let (value, shown_style) = if showing_placeholder {
-                let style = wrap_for_multiline(placeholder_style.unwrap_or(text_style), multiline);
-                (placeholder.clone(), style)
-            } else {
-                (value, text_style)
-            };
-            // The drawn text must span every wrapped row the layout measures; a
-            // scrolled `bounds` would otherwise cut off the last rows while the
-            // caret is still placed on them.
-            let text_bounds = text_draw_bounds(measured.as_ref(), bounds, inner, multiline);
-            content = content.child(
-                UiElement::text(cx.auto_id(), text_bounds, value, shown_style).paint_bounds(inner),
-            );
-            if m.focused {
-                if let Some(caret) = caret_rect(&m, measured.as_ref(), bounds, text_style, mode) {
-                    root = root.ime_cursor_rect(caret);
-                    content = content.child(UiElement::panel(
-                        cx.auto_id(),
-                        UiRect::new(caret.left, caret.top, caret.left + 1.0, caret.bottom),
-                        VisualStyle::filled(caret_color.unwrap_or(tokens.colors.accent)),
-                    ));
-                }
-            }
-            root = root
-                .child(content)
-                .on_action("input.set_value", move |_, action| {
-                    if read_only {
-                        return;
-                    }
-                    let before = semantic_model.get();
-                    let mut next = before.clone();
-                    next.select_all();
-                    let value = action.payload_value().unwrap_or_default();
-                    next.replace_selection(&normalize_line_breaks(value, multiline));
-                    commit(
-                        &semantic_model,
-                        before,
-                        next,
-                        &semantic_changed,
-                        &semantic_selected,
-                    );
-                })
-                .on_action("input.pointer_down", move |_, action| {
-                    select_at(
-                        &selection_model,
-                        &mouse_geometry,
-                        action,
-                        rect,
-                        false,
-                        password,
-                        &click_selected,
-                    )
-                })
-                .on_action("input.pointer_drag", move |_, action| {
-                    select_at(
-                        &dragging,
-                        &drag_geometry,
-                        action,
-                        rect,
-                        true,
-                        password,
-                        &selected,
-                    )
-                });
-            root
-        })
-        .on_input(move |cx, text| {
-            if read_only {
-                return;
-            }
-            cx.prevent_default();
-            let before = model.get();
-            let mut next = before.clone();
-            next.replace_selection(&normalize_line_breaks(&text, multiline));
-            keep_visible(
-                &mut next,
-                &edit_geometry.lock().expect("input geometry poisoned"),
-                multiline,
-                password,
-            );
-            commit(&model, before, next, &on_edit, &on_select);
-        })
-        .on_key_down(move |cx, key| {
-            if key.state != KeyState::Down {
-                return;
-            }
-            let before = key_model.get();
-            if !before.preedit.is_empty() {
-                return;
-            }
-            let mut next = before.clone();
-            next.select(next.anchor, next.cursor);
-            let handled = apply_key(&mut next, key, mode, &clipboard, &key_geometry);
-            if handled {
+            })
+            .on_wheel(move |cx, delta| {
+                wheel.scroll(delta);
                 cx.prevent_default();
-                keep_visible(
-                    &mut next,
-                    &key_geometry.lock().expect("input geometry poisoned"),
-                    multiline,
-                    password,
-                );
-                commit(&key_model, before, next, &key_changed, &key_selected);
-            }
-        })
-        .on_wheel(move |cx, delta| {
-            let geo = wheel_geometry.lock().expect("input geometry poisoned");
-            let factor = if delta.unit == WheelUnit::Lines {
-                48.0
-            } else {
-                1.0
-            };
-            scrolling.update(|m| {
-                if let Some(l) = &geo.layout {
-                    if multiline {
-                        m.scroll.y = (m.scroll.y - delta.y * factor)
-                            .clamp(0.0, (l.height - geo.inner.height()).max(0.0));
-                    } else {
-                        m.scroll.x = (m.scroll.x - (delta.x + delta.y) * factor)
-                            .clamp(0.0, (l.width - geo.inner.width()).max(0.0));
-                    }
-                }
-            });
-            cx.prevent_default();
-        })
-        .on_composition_update(move |_, text, cursor| {
-            if !read_only {
-                composing.update(|m| {
-                    m.preedit = text.to_owned();
-                    m.preedit_cursor = cursor;
-                    keep_visible(
-                        m,
-                        &composition_geometry
-                            .lock()
-                            .expect("input geometry poisoned"),
-                        multiline,
-                        password,
-                    );
-                });
-            }
-        })
-        .on_composition_end({
-            let state = focus_model.clone();
-            move |_| {
-                state.update(|m| {
-                    m.preedit.clear();
-                    m.preedit_cursor = None;
-                })
-            }
-        })
-        .on_focus(move |_| {
-            focus_model.update(|m| {
-                m.focused = true;
-                keep_visible(
-                    m,
-                    &focus_geometry.lock().expect("input geometry poisoned"),
-                    multiline,
-                    password,
-                );
             })
-        })
-        .on_blur(move |_| {
-            blur_model.update(|m| {
-                m.focused = false;
-                m.preedit.clear();
-            })
-        });
-        if let Some(name) = public_id {
-            element.public_id(name)
-        } else {
-            element
+            .on_composition_update(move |_, text, cursor| compose.compose(text, cursor))
+            .on_composition_end(move |_| end.end_composition())
+            .on_focus(move |_| focus.focus())
+            .on_blur(move |_| blur.blur());
+        match w.public_id {
+            Some(name) => element.public_id(name),
+            None => element,
         }
     }
 }
