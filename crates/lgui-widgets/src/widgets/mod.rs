@@ -15,6 +15,8 @@ mod slider;
 mod switch;
 mod text;
 mod text_input;
+#[cfg(test)]
+mod text_input_test;
 pub use collections::{RowHeights, TreeNode, tabs, tree_view, virtual_list};
 pub use controls::{
     VisibilityTransition, badge, icon_button, presence, progress_ring, resize_handle, scrollbar,

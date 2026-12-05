@@ -14,7 +14,7 @@ use std::{
     },
 };
 
-const VIEW: UiRect = UiRect::new(0.0, 0.0, 400.0, 240.0);
+pub(super) const VIEW: UiRect = UiRect::new(0.0, 0.0, 400.0, 240.0);
 
 #[test]
 fn semantic_input_changes_route_public_value_and_selection_events() {
@@ -87,16 +87,16 @@ fn scrollbar_semantic_value_updates_and_clamps_offset() {
     }
     assert_eq!(slot.lock().unwrap().as_ref().unwrap().get(), 400.0);
 }
-fn render(session: &mut UiSession, view: &AppView) {
+pub(super) fn render(session: &mut UiSession, view: &AppView) {
     session.render_view(view, VIEW, UiScale::ONE);
 }
-fn context() -> UiEventContext {
+pub(super) fn context() -> UiEventContext {
     UiEventContext::new(
         ApplicationContext::empty(crate::memory::test_memory_options()),
         WindowId::new("test"),
     )
 }
-fn dispatch(tree: &HostTree, id: &UiId, payload: UiEventPayload) {
+pub(super) fn dispatch(tree: &HostTree, id: &UiId, payload: UiEventPayload) {
     let event = tree.handler_event(id, payload).expect("registered handler");
     let mut cx = context();
     for handler in event.capture_handlers.iter().chain(&event.bubble_handlers) {
@@ -119,7 +119,7 @@ fn key(tree: &HostTree, id: &UiId, key: NamedKey) {
         },
     );
 }
-fn id(tree: &HostTree, name: &str) -> UiId {
+pub(super) fn id(tree: &HostTree, name: &str) -> UiId {
     tree.nodes()
         .iter()
         .find(|n| n.public_id.as_deref() == Some(name))
@@ -128,7 +128,7 @@ fn id(tree: &HostTree, name: &str) -> UiId {
         .clone()
 }
 
-struct EditingGeometry;
+pub(super) struct EditingGeometry;
 impl lgui_core::text::TextSystem for EditingGeometry {
     fn measure(
         &self,
