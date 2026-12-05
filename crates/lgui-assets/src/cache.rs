@@ -255,22 +255,10 @@ pub(crate) fn async_image_cache(
     let bytes_state = Arc::clone(&state);
     let bytes_governor = governor.clone();
     let bytes = move |request: &ImageRequest| {
-        let key = request.cache_key();
-        let mut state = bytes_state.lock().expect("async image cache poisoned");
-        state.generation = state.generation.wrapping_add(1);
-        let generation = state.generation;
-        let entry = state.entries.get_mut(&key)?;
-        entry.used = generation;
-        entry.reachable = true;
-        let bytes = entry.bytes.clone()?;
-        let remove_after_read = entry.policy == ImageCachePolicy::NoStore;
-        if remove_after_read {
-            if let Some(entry) = state.entries.remove(&key) {
-                state.resident_bytes = state.resident_bytes.saturating_sub(entry.resident_bytes);
-                state.evictions = state.evictions.saturating_add(1);
-            }
-        }
-        drop(state);
+        let bytes = {
+            let mut state = bytes_state.lock().expect("async image cache poisoned");
+            take_cached_bytes(&mut state, &request.cache_key())?
+        };
         let _reservation = bytes_governor.try_reserve_task(MAX_DECODED_RESOURCE_BYTES)?;
         prepare_image_bytes(bytes, request).ok()
     };
@@ -278,42 +266,12 @@ pub(crate) fn async_image_cache(
     let stats_budget = Arc::clone(&budget);
     let stats = move || {
         let state = stats_state.lock().expect("async image cache poisoned");
-        ImageCacheStats {
-            entries: state.entries.len(),
-            resident_bytes: state.resident_bytes,
-            pinned_bytes: state
-                .entries
-                .values()
-                .filter(|entry| entry.reachable)
-                .map(|entry| entry.resident_bytes)
-                .sum(),
-            budget_bytes: stats_budget.load(Ordering::Acquire),
-            hits: state.hits,
-            misses: state.misses,
-            evictions: state.evictions,
-            largest_entry_bytes: state
-                .entries
-                .values()
-                .map(|entry| entry.resident_bytes)
-                .max()
-                .unwrap_or(0),
-            in_flight: state
-                .entries
-                .values()
-                .filter(|entry| entry.status == ImageStatus::Loading)
-                .count(),
-        }
+        image_cache_stats(&state, stats_budget.load(Ordering::Acquire))
     };
     let trim_state = Arc::clone(&state);
     let trim = move |target_bytes| {
         let mut state = trim_state.lock().expect("async image cache poisoned");
-        let before = state.resident_bytes;
-        if target_bytes == 0 {
-            state.epoch = state.epoch.wrapping_add(1);
-            state.reachable_by_owner.clear();
-        }
-        evict_async_images(&mut state, target_bytes, 0, target_bytes != 0);
-        before.saturating_sub(state.resident_bytes)
+        trim_async_images(&mut state, target_bytes)
     };
     let set_state = Arc::clone(&state);
     let set_budget_value = Arc::clone(&budget);
@@ -329,42 +287,113 @@ pub(crate) fn async_image_cache(
         let mut state = reachability_state
             .lock()
             .expect("async image cache poisoned");
-        if requests.is_empty() {
-            state.reachable_by_owner.remove(&owner);
-        } else {
-            state.reachable_by_owner.insert(
-                owner,
-                requests.iter().map(ImageRequest::cache_key).collect(),
-            );
-        }
-        let reachable = state
-            .reachable_by_owner
-            .values()
-            .flatten()
-            .cloned()
-            .collect::<std::collections::HashSet<_>>();
-        for entry in state.entries.values_mut() {
-            entry.reachable = false;
-        }
-        for request in requests {
-            if let Some(entry) = state.entries.get_mut(&request.cache_key()) {
-                entry.policy = request
-                    .cache_policy_value(reachability_governor.options().default_image_cache_policy);
-                entry.priority = request.priority_value();
-            }
-        }
-        for (key, entry) in &mut state.entries {
-            entry.reachable = reachable.contains(key);
-        }
-        evict_unreachable_visible_images(&mut state);
-        evict_async_images(
+        update_reachability(
             &mut state,
+            owner,
+            requests,
+            reachability_governor.options().default_image_cache_policy,
             reachability_budget.load(Ordering::Acquire),
-            4096,
-            true,
         );
     };
     ImageCacheHandle::new_managed(request, bytes, stats, trim, set_budget, reachability)
+}
+
+/// Marks the entry used and returns its bytes; a `NoStore` entry is dropped once read.
+#[cfg(any(test, feature = "backend-winit"))]
+fn take_cached_bytes(state: &mut AsyncImageState, key: &str) -> Option<Arc<[u8]>> {
+    state.generation = state.generation.wrapping_add(1);
+    let generation = state.generation;
+    let entry = state.entries.get_mut(key)?;
+    entry.used = generation;
+    entry.reachable = true;
+    let bytes = entry.bytes.clone()?;
+    if entry.policy == ImageCachePolicy::NoStore {
+        if let Some(entry) = state.entries.remove(key) {
+            state.resident_bytes = state.resident_bytes.saturating_sub(entry.resident_bytes);
+            state.evictions = state.evictions.saturating_add(1);
+        }
+    }
+    Some(bytes)
+}
+
+#[cfg(any(test, feature = "backend-winit"))]
+fn image_cache_stats(state: &AsyncImageState, budget_bytes: usize) -> ImageCacheStats {
+    ImageCacheStats {
+        entries: state.entries.len(),
+        resident_bytes: state.resident_bytes,
+        pinned_bytes: state
+            .entries
+            .values()
+            .filter(|entry| entry.reachable)
+            .map(|entry| entry.resident_bytes)
+            .sum(),
+        budget_bytes: budget_bytes,
+        hits: state.hits,
+        misses: state.misses,
+        evictions: state.evictions,
+        largest_entry_bytes: state
+            .entries
+            .values()
+            .map(|entry| entry.resident_bytes)
+            .max()
+            .unwrap_or(0),
+        in_flight: state
+            .entries
+            .values()
+            .filter(|entry| entry.status == ImageStatus::Loading)
+            .count(),
+    }
+}
+
+/// Evicts down to `target_bytes`; a zero target also advances the epoch and forgets reachability.
+#[cfg(any(test, feature = "backend-winit"))]
+fn trim_async_images(state: &mut AsyncImageState, target_bytes: usize) -> usize {
+    let before = state.resident_bytes;
+    if target_bytes == 0 {
+        state.epoch = state.epoch.wrapping_add(1);
+        state.reachable_by_owner.clear();
+    }
+    evict_async_images(state, target_bytes, 0, target_bytes != 0);
+    before.saturating_sub(state.resident_bytes)
+}
+
+/// Records the images `owner` can still reach, refreshes their policies, and evicts the rest.
+#[cfg(any(test, feature = "backend-winit"))]
+fn update_reachability(
+    state: &mut AsyncImageState,
+    owner: crate::memory::DomainInstanceId,
+    requests: &[ImageRequest],
+    default_policy: ImageCachePolicy,
+    budget_bytes: usize,
+) {
+    if requests.is_empty() {
+        state.reachable_by_owner.remove(&owner);
+    } else {
+        state.reachable_by_owner.insert(
+            owner,
+            requests.iter().map(ImageRequest::cache_key).collect(),
+        );
+    }
+    let reachable = state
+        .reachable_by_owner
+        .values()
+        .flatten()
+        .cloned()
+        .collect::<std::collections::HashSet<_>>();
+    for entry in state.entries.values_mut() {
+        entry.reachable = false;
+    }
+    for request in requests {
+        if let Some(entry) = state.entries.get_mut(&request.cache_key()) {
+            entry.policy = request.cache_policy_value(default_policy);
+            entry.priority = request.priority_value();
+        }
+    }
+    for (key, entry) in &mut state.entries {
+        entry.reachable = reachable.contains(key);
+    }
+    evict_unreachable_visible_images(state);
+    evict_async_images(state, budget_bytes, 4096, true);
 }
 
 #[cfg(any(test, feature = "backend-winit"))]
