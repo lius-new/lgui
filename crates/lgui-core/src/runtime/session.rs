@@ -325,15 +325,17 @@ impl UiSession {
         builder.mount(
             view,
             viewport,
-            &interaction,
-            self.runtime.animations(),
-            self.runtime.component_states(),
-            self.runtime.component_tree(),
-            self.runtime.contexts(),
-            self.runtime.hook_states(),
-            self.runtime.hook_updates(),
-            self.runtime.task_spawner(),
-            self.runtime.effects(),
+            crate::core::RenderServices {
+                interaction: &interaction,
+                animations: self.runtime.animations(),
+                component_states: self.runtime.component_states(),
+                component_tree: self.runtime.component_tree(),
+                contexts: self.runtime.contexts(),
+                hook_states: self.runtime.hook_states(),
+                hook_updates: self.runtime.hook_updates(),
+                task_spawner: self.runtime.task_spawner(),
+                effects: self.runtime.effects(),
+            },
             scale,
         );
         let metrics = builder.projection_metrics();

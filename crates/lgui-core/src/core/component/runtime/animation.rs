@@ -59,8 +59,7 @@ impl UiRuntime {
         for event in interaction_events.iter().cloned() {
             self.dirty.mark_event(event);
         }
-        changed |=
-            apply_events_to_animations(tree, &mut self.animations, interaction_events.into_iter());
+        changed |= apply_events_to_animations(tree, &mut self.animations, interaction_events);
         changed |= self.animations.clear_absent_values_by(
             |id| tree.node(id).is_some(),
             &[

@@ -195,7 +195,7 @@ pub(super) fn draw_composited(
     let mut paint = Paint::default();
     paint.set_alpha(opacity);
     let destination = sk_rect(rect);
-    canvas.draw_image_rect(image, None, &destination, &paint);
+    canvas.draw_image_rect(image, None, destination, &paint);
     canvas.restore();
 }
 

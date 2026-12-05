@@ -153,13 +153,12 @@ where
         } else {
             None
         };
-        if let Some(candidate) = candidate {
-            if best
+        if let Some(candidate) = candidate
+            && best
                 .as_ref()
-                .map_or(true, |current| candidate.score > current.score)
-            {
-                best = Some(candidate);
-            }
+                .is_none_or(|current| candidate.score > current.score)
+        {
+            best = Some(candidate);
         }
     }
     best

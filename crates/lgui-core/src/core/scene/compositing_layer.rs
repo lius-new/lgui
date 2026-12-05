@@ -128,10 +128,10 @@ impl LayerTransform {
             return rect;
         }
         let points = [
-            self.transform_point(rect, rect.left as f32, rect.top as f32),
-            self.transform_point(rect, rect.right as f32, rect.top as f32),
-            self.transform_point(rect, rect.left as f32, rect.bottom as f32),
-            self.transform_point(rect, rect.right as f32, rect.bottom as f32),
+            self.transform_point(rect, rect.left, rect.top),
+            self.transform_point(rect, rect.right, rect.top),
+            self.transform_point(rect, rect.left, rect.bottom),
+            self.transform_point(rect, rect.right, rect.bottom),
         ];
         let min_x = points
             .iter()
@@ -154,8 +154,8 @@ impl LayerTransform {
 
     #[doc(hidden)]
     pub fn transform_point(self, rect: super::UiRect, x: f32, y: f32) -> (f32, f32) {
-        let origin_x = rect.left as f32 + rect.width() as f32 * self.origin_x();
-        let origin_y = rect.top as f32 + rect.height() as f32 * self.origin_y();
+        let origin_x = rect.left + rect.width() * self.origin_x();
+        let origin_y = rect.top + rect.height() * self.origin_y();
         let dx = (x - origin_x) * self.scale_x();
         let dy = (y - origin_y) * self.scale_y();
         let angle = self.rotation_radians_f32();

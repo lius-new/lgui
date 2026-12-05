@@ -19,12 +19,15 @@ pub struct StaticLayerMemoryCachePrefixStats {
     pub bytes: usize,
 }
 
+/// Lists the ids of the cached entries whose key starts with a prefix.
+type PrefixEntryIdsFn = dyn Fn(&str) -> Vec<String> + Send + Sync;
+
 #[derive(Clone)]
 #[doc(hidden)]
 pub struct RenderCacheHandle {
     stats: Arc<dyn Fn() -> StaticLayerMemoryCacheStats + Send + Sync>,
     prefix_stats: Arc<dyn Fn(&str) -> StaticLayerMemoryCachePrefixStats + Send + Sync>,
-    prefix_entry_ids: Arc<dyn Fn(&str) -> Vec<String> + Send + Sync>,
+    prefix_entry_ids: Arc<PrefixEntryIdsFn>,
 }
 
 impl RenderCacheHandle {

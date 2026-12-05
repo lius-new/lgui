@@ -96,10 +96,10 @@ impl WinitWindow {
         let point = self.scale.physical_point(cursor);
         #[cfg(target_os = "windows")]
         {
-            return super::winit_windows::client_point_to_screen(
+            super::winit_windows::client_point_to_screen(
                 &self.window,
                 PhysicalPosition::new(point.x, point.y),
-            );
+            )
         }
         #[cfg(not(target_os = "windows"))]
         let origin = self.window.outer_position().ok()?;
@@ -113,12 +113,12 @@ impl WinitWindow {
     /// A press on the title bar: resolve a double click immediately, otherwise
     /// defer the OS move until the pointer actually moves (see `CursorMoved`).
     fn begin_titlebar_press(&mut self, point: Point) {
-        if let Some(pending) = &self.drag_pending {
-            if pending.pressed_at.elapsed() < DOUBLE_CLICK_INTERVAL {
-                self.drag_pending = None;
-                self.toggle_maximize();
-                return;
-            }
+        if let Some(pending) = &self.drag_pending
+            && pending.pressed_at.elapsed() < DOUBLE_CLICK_INTERVAL
+        {
+            self.drag_pending = None;
+            self.toggle_maximize();
+            return;
         }
         self.drag_pending = Some(DragPending {
             pressed_at: Instant::now(),
@@ -566,7 +566,7 @@ impl WinitWindow {
             WindowMode::Windowed,
         );
         if let Some(position) = outer {
-            let _ = self.window.set_outer_position(position);
+            self.window.set_outer_position(position);
         }
         #[cfg(target_os = "windows")]
         if !self.options.native_titlebar && self.options.resizable {
@@ -647,10 +647,10 @@ impl WinitWindow {
         // While a pointer button is held, pin the cursor to the pressed node
         // (e.g. the drawer resize handle) so fast mouse movement outside the
         // hit strip doesn't flicker the icon between resize and default.
-        if let Some(pressed) = self.session.runtime().interaction_state().pressed.as_ref() {
-            if let Some(cursor) = self.session.tree().cursor_at_id(pressed) {
-                return mapped_cursor(cursor);
-            }
+        if let Some(pressed) = self.session.runtime().interaction_state().pressed.as_ref()
+            && let Some(cursor) = self.session.tree().cursor_at_id(pressed)
+        {
+            return mapped_cursor(cursor);
         }
         mapped_cursor(
             self.session
@@ -732,11 +732,12 @@ impl WinitWindow {
         let Some((rect, role)) = focused else {
             return;
         };
-        self.window.set_ime_purpose(
-            (role == lgui_core::core::SemanticRole::PasswordInput)
-                .then_some(ImePurpose::Password)
-                .unwrap_or(ImePurpose::Normal),
-        );
+        self.window
+            .set_ime_purpose(if role == lgui_core::core::SemanticRole::PasswordInput {
+                ImePurpose::Password
+            } else {
+                ImePurpose::Normal
+            });
         let point = self
             .scale
             .physical_point(Point::new(rect.left, rect.bottom + 2.0));
@@ -1199,56 +1200,55 @@ pub(super) fn position_window(
     owner: Option<&Window>,
     cursor: Option<PhysicalPosition<i32>>,
 ) {
-    if let WindowPosition::AdjacentToOwner { gap } = options.position {
-        if let Some(owner) = owner {
-            if let (Ok(origin), size) = (owner.outer_position(), owner.outer_size()) {
-                let target = window.outer_size();
-                let mut x = origin.x + size.width as i32 + gap;
-                let mut y = origin.y;
-                if let Some(monitor) = owner.current_monitor() {
-                    let monitor_origin = monitor.position();
-                    let monitor_size = monitor.size();
-                    let right = monitor_origin.x + monitor_size.width as i32;
-                    let bottom = monitor_origin.y + monitor_size.height as i32;
-                    if x + target.width as i32 > right {
-                        x = origin.x - target.width as i32 - gap;
-                    }
-                    x = x.clamp(
-                        monitor_origin.x,
-                        (right - target.width as i32).max(monitor_origin.x),
-                    );
-                    y = y.clamp(
-                        monitor_origin.y,
-                        (bottom - target.height as i32).max(monitor_origin.y),
-                    );
-                }
-                window.set_outer_position(PhysicalPosition::new(x, y));
-                return;
+    if let WindowPosition::AdjacentToOwner { gap } = options.position
+        && let Some(owner) = owner
+        && let (Ok(origin), size) = (owner.outer_position(), owner.outer_size())
+    {
+        let target = window.outer_size();
+        let mut x = origin.x + size.width as i32 + gap;
+        let mut y = origin.y;
+        if let Some(monitor) = owner.current_monitor() {
+            let monitor_origin = monitor.position();
+            let monitor_size = monitor.size();
+            let right = monitor_origin.x + monitor_size.width as i32;
+            let bottom = monitor_origin.y + monitor_size.height as i32;
+            if x + target.width as i32 > right {
+                x = origin.x - target.width as i32 - gap;
             }
+            x = x.clamp(
+                monitor_origin.x,
+                (right - target.width as i32).max(monitor_origin.x),
+            );
+            y = y.clamp(
+                monitor_origin.y,
+                (bottom - target.height as i32).max(monitor_origin.y),
+            );
         }
+        window.set_outer_position(PhysicalPosition::new(x, y));
+        return;
     }
-    if let WindowPosition::NearCursor { gap } = options.position {
-        if let Some(cursor) = cursor {
-            let target = window.outer_size();
-            let mut x = cursor.x + gap;
-            let mut y = cursor.y + gap;
-            if let Some(monitor) = window.current_monitor() {
-                let origin = monitor.position();
-                let size = monitor.size();
-                let right = origin.x + size.width as i32;
-                let bottom = origin.y + size.height as i32;
-                if x + target.width as i32 > right {
-                    x = cursor.x - target.width as i32 - gap;
-                }
-                if y + target.height as i32 > bottom {
-                    y = cursor.y - target.height as i32 - gap;
-                }
-                x = x.clamp(origin.x, (right - target.width as i32).max(origin.x));
-                y = y.clamp(origin.y, (bottom - target.height as i32).max(origin.y));
+    if let WindowPosition::NearCursor { gap } = options.position
+        && let Some(cursor) = cursor
+    {
+        let target = window.outer_size();
+        let mut x = cursor.x + gap;
+        let mut y = cursor.y + gap;
+        if let Some(monitor) = window.current_monitor() {
+            let origin = monitor.position();
+            let size = monitor.size();
+            let right = origin.x + size.width as i32;
+            let bottom = origin.y + size.height as i32;
+            if x + target.width as i32 > right {
+                x = cursor.x - target.width as i32 - gap;
             }
-            window.set_outer_position(PhysicalPosition::new(x, y));
-            return;
+            if y + target.height as i32 > bottom {
+                y = cursor.y - target.height as i32 - gap;
+            }
+            x = x.clamp(origin.x, (right - target.width as i32).max(origin.x));
+            y = y.clamp(origin.y, (bottom - target.height as i32).max(origin.y));
         }
+        window.set_outer_position(PhysicalPosition::new(x, y));
+        return;
     }
     if !matches!(options.position, WindowPosition::Centered) {
         return;

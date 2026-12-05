@@ -86,11 +86,13 @@ pub(super) fn render_select(cx: ElementRenderCx<'_, '_, '_>, select: Select) -> 
         root = root.child(render_menu(
             &id,
             cx.context,
-            menu_rect,
-            selected,
-            &select.options,
-            menu_layout.visible_count,
-            scroll_start,
+            Menu {
+                rect: menu_rect,
+                selected,
+                options: &select.options,
+                visible_count: menu_layout.visible_count,
+                scroll_start,
+            },
             style,
             RenderPhase::Popup,
         ));
@@ -183,17 +185,29 @@ fn select_semantics(select: &Select, selected: usize, enabled: bool, open: bool)
     semantics
 }
 
+/// The open menu: where it is, what it lists and which options show.
+struct Menu<'a> {
+    rect: UiRect,
+    selected: usize,
+    options: &'a [SelectOption],
+    visible_count: usize,
+    scroll_start: usize,
+}
+
 fn render_menu(
     select_id: &UiId,
     context: &UiRenderContext<'_>,
-    rect: UiRect,
-    selected: usize,
-    options: &[SelectOption],
-    visible_count: usize,
-    scroll_start: usize,
+    menu: Menu<'_>,
     style: SelectStyle,
     phase: RenderPhase,
 ) -> UiElement {
+    let Menu {
+        rect,
+        selected,
+        options,
+        visible_count,
+        scroll_start,
+    } = menu;
     let mut menu = UiElement::panel(
         UiId::owned(format!("{}.menu", select_id.as_str())),
         rect,

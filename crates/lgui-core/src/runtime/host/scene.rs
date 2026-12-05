@@ -112,10 +112,10 @@ impl HostRuntime {
             .map(SceneMutation::Remove)
             .collect::<Vec<_>>();
         for id in removed {
-            if let Some(scene) = self.scene.remove(&id) {
-                if let Some(bounds) = shadow_bounds(&scene.commands) {
-                    invalidations.invalidate_rect(bounds);
-                }
+            if let Some(scene) = self.scene.remove(&id)
+                && let Some(bounds) = shadow_bounds(&scene.commands)
+            {
+                invalidations.invalidate_rect(bounds);
             }
         }
         (root_ids, mutations)
@@ -128,10 +128,10 @@ impl HostRuntime {
     ) -> HashSet<HostNodeId> {
         let mut dirty_roots = HashSet::new();
         for source in dirty_sources {
-            if let Some(owner) = scene_owner_source_for_tree(tree, &source) {
-                if let Some(id) = self.sources.get(&owner) {
-                    dirty_roots.insert(*id);
-                }
+            if let Some(owner) = scene_owner_source_for_tree(tree, &source)
+                && let Some(id) = self.sources.get(&owner)
+            {
+                dirty_roots.insert(*id);
             }
         }
         dirty_roots

@@ -284,7 +284,7 @@ fn move_node(tree: &mut HostTree, id: &UiId, rect: UiRect, changed: &mut HashSet
         }
         collect(tree, id, changed);
         let origin = tree.node(id).and_then(|n| n.position_origin);
-        super::layout::place_subtree(tree, id, rect);
+        super::runtime::place_subtree(tree, id, rect);
         if let Some(n) = tree.node_mut(id) {
             n.position_origin = origin;
         }

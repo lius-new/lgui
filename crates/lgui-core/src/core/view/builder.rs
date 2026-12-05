@@ -1,11 +1,9 @@
 use super::{
-    AnimationRegistry, ComponentStateStore, ComponentTree, ContextRegistry, EffectRegistry,
-    HookStateStore, HostTree, InteractionRole, LayoutSpec, RenderCx, RenderPhase, TextStyle,
-    UiElement, UiId, UiInteractionState, UiNode, UiNodeKind, UiRect, UiRenderContext, UiScale,
-    UiScope, UiTaskSpawner, UiUpdateQueue, VisualStyle,
+    ComponentStateStore, ComponentTree, ContextRegistry, EffectRegistry, HookStateStore, HostTree,
+    InteractionRole, LayoutSpec, RenderCx, RenderPhase, RenderServices, TextStyle, UiElement, UiId,
+    UiNode, UiNodeKind, UiRect, UiRenderContext, UiScale, UiScope, VisualStyle,
 };
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
 
 pub trait RootComponent {
     fn render_root(self, cx: &mut RenderCx<'_, '_>) -> super::Element;
@@ -117,10 +115,10 @@ impl HostTreeBuilder {
             .map(|current| current.children.clone())
             .unwrap_or_default();
         let retain_children = boundary.is_some_and(|boundary| boundary.retain_children);
-        if let Some(boundary) = boundary {
-            if !boundary.retain_children {
-                self.fresh_owners.insert(boundary.id);
-            }
+        if let Some(boundary) = boundary
+            && !boundary.retain_children
+        {
+            self.fresh_owners.insert(boundary.id);
         }
         node.children = previous_children.clone();
         if retain_children {
@@ -214,17 +212,20 @@ impl HostTreeBuilder {
         &mut self,
         component: impl RootComponent,
         viewport: UiRect,
-        interaction: &UiInteractionState,
-        animations: &AnimationRegistry,
-        component_states: &ComponentStateStore,
-        component_tree: &ComponentTree,
-        contexts: &ContextRegistry,
-        hook_states: &HookStateStore,
-        hook_updates: &Arc<UiUpdateQueue>,
-        task_spawner: Option<&UiTaskSpawner>,
-        effects: &EffectRegistry,
+        services: RenderServices<'_>,
         scale: UiScale,
     ) -> UiId {
+        let RenderServices {
+            interaction,
+            animations,
+            component_states,
+            component_tree,
+            contexts,
+            hook_states,
+            hook_updates,
+            task_spawner,
+            effects,
+        } = services;
         component_states.begin_frame();
         component_tree.begin_render();
         contexts.begin_render();
@@ -240,15 +241,17 @@ impl HostTreeBuilder {
         };
         let scope = UiScope::new("ui");
         let context = UiRenderContext::new(
-            interaction,
-            animations,
-            component_states,
-            component_tree,
-            contexts,
-            hook_states,
-            hook_updates,
-            task_spawner,
-            effects,
+            RenderServices {
+                interaction,
+                animations,
+                component_states,
+                component_tree,
+                contexts,
+                hook_states,
+                hook_updates,
+                task_spawner,
+                effects,
+            },
             viewport,
             scale,
         );

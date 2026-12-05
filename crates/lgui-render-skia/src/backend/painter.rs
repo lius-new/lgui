@@ -65,10 +65,10 @@ impl SkiaPainter<'_> {
             ScenePrimitive::Custom {
                 rect, key, style, ..
             } => {
-                if let Some(style) = style {
-                    if let Some(fragment) = custom_scene(key, *rect, *style)? {
-                        self.draw_commands(canvas, fragment.commands(), Some(*rect))?;
-                    }
+                if let Some(style) = style
+                    && let Some(fragment) = custom_scene(key, *rect, *style)?
+                {
+                    self.draw_commands(canvas, fragment.commands(), Some(*rect))?;
                 }
             }
             ScenePrimitive::CompositingLayer {
@@ -221,7 +221,7 @@ impl SkiaPainter<'_> {
         let mut paint = Paint::default();
         paint.set_alpha(spec.opacity);
         let destination = sk_rect(destination);
-        canvas.draw_image_rect(image, None, &destination, &paint);
+        canvas.draw_image_rect(image, None, destination, &paint);
         Ok(())
     }
 
@@ -245,17 +245,16 @@ impl SkiaPainter<'_> {
             baked_base: Some(key),
             fit,
         } = spec.source
+            && let Some(base) = self.image(&ImageRequest::new(UiImageSource::Static(key)))?
         {
-            if let Some(base) = self.image(&ImageRequest::new(UiImageSource::Static(key)))? {
-                draw_image(
-                    layer_canvas,
-                    &base,
-                    UiRect::new(0.0, 0.0, rect.width(), rect.height()),
-                    fit,
-                    lgui_core::core::ImageSampling::default(),
-                    None,
-                );
-            }
+            draw_image(
+                layer_canvas,
+                &base,
+                UiRect::new(0.0, 0.0, rect.width(), rect.height()),
+                fit,
+                lgui_core::core::ImageSampling::default(),
+                None,
+            );
         }
         layer_canvas.save();
         layer_canvas.translate((-rect.left, -rect.top));
@@ -382,7 +381,7 @@ impl SkiaPainter<'_> {
             let width = rect.width().ceil().max(1.0) as i32;
             let height = rect.height().ceil().max(1.0) as i32;
             if let Some(image) = self.icon(key, width, height, style)? {
-                canvas.draw_image_rect(image, None, &sk_rect(rect), &Paint::default());
+                canvas.draw_image_rect(image, None, sk_rect(rect), &Paint::default());
             }
             return Ok(());
         }
@@ -489,7 +488,7 @@ impl SkiaPainter<'_> {
         if let Some(filter) = blur_image_filter(style) {
             paint.set_image_filter(filter);
         }
-        canvas.draw_image_rect(content, None, &sk_rect(rect), &paint);
+        canvas.draw_image_rect(content, None, sk_rect(rect), &paint);
         Ok(())
     }
 
@@ -566,7 +565,7 @@ impl SkiaPainter<'_> {
                 viewport.right,
                 top + image.height() as f32,
             );
-            canvas.draw_image_rect(image, None, &destination, &Paint::default());
+            canvas.draw_image_rect(image, None, destination, &Paint::default());
         }
         canvas.restore();
         Ok(())

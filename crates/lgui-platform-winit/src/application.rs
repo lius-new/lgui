@@ -108,7 +108,7 @@ impl ApplicationBackend for WinitApplication {
         lgui_core::backend::install_window_commands(&context.windows(), {
             let proxy = proxy.clone();
             move |command| {
-                let _ = proxy.send_event(WinitUserEvent::Window(command));
+                let _ = proxy.send_event(WinitUserEvent::Window(Box::new(command)));
             }
         });
         let application_handle = application_handle(&proxy);

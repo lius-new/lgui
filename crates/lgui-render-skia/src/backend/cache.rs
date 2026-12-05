@@ -278,11 +278,11 @@ impl SkiaCache {
     /// Called once a frame has been drawn.
     pub fn end_frame(&mut self) {
         self.notify(CacheEvent::FrameEnd);
-        if let Some(requested) = self.hooks.as_ref().map(CacheHooks::requested) {
-            if requested != self.seen_requests {
-                self.seen_requests = requested;
-                self.notify(CacheEvent::Requested);
-            }
+        if let Some(requested) = self.hooks.as_ref().map(CacheHooks::requested)
+            && requested != self.seen_requests
+        {
+            self.seen_requests = requested;
+            self.notify(CacheEvent::Requested);
         }
     }
 
@@ -338,15 +338,15 @@ impl SkiaCache {
                     .as_ref()
                     .is_none_or(|(_, image_order)| paragraph_order <= image_order)
             }) {
-                if let Some((key, _)) = paragraph {
-                    if self.remove_paragraph(&key).is_some() {
-                        self.text_evictions = self.text_evictions.saturating_add(1);
-                    }
+                if let Some((key, _)) = paragraph
+                    && self.remove_paragraph(&key).is_some()
+                {
+                    self.text_evictions = self.text_evictions.saturating_add(1);
                 }
-            } else if let Some((key, _)) = image {
-                if self.remove_image(&key).is_some() {
-                    self.evictions = self.evictions.saturating_add(1);
-                }
+            } else if let Some((key, _)) = image
+                && self.remove_image(&key).is_some()
+            {
+                self.evictions = self.evictions.saturating_add(1);
             }
         }
     }

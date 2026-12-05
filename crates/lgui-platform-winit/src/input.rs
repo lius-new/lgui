@@ -130,6 +130,23 @@ fn printable_key_text(state: ElementState, text: Option<&str>) -> Option<String>
     .then(|| text.to_owned())
 }
 
+pub(super) fn key_modifiers(modifiers: ModifiersState) -> KeyModifiers {
+    let mut translated = KeyModifiers::empty();
+    if modifiers.alt_key() {
+        translated |= KeyModifiers::ALT;
+    }
+    if modifiers.control_key() {
+        translated |= KeyModifiers::CONTROL;
+    }
+    if modifiers.shift_key() {
+        translated |= KeyModifiers::SHIFT;
+    }
+    if modifiers.super_key() {
+        translated |= KeyModifiers::META;
+    }
+    translated
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -182,21 +199,4 @@ mod tests {
             None
         );
     }
-}
-
-pub(super) fn key_modifiers(modifiers: ModifiersState) -> KeyModifiers {
-    let mut translated = KeyModifiers::empty();
-    if modifiers.alt_key() {
-        translated |= KeyModifiers::ALT;
-    }
-    if modifiers.control_key() {
-        translated |= KeyModifiers::CONTROL;
-    }
-    if modifiers.shift_key() {
-        translated |= KeyModifiers::SHIFT;
-    }
-    if modifiers.super_key() {
-        translated |= KeyModifiers::META;
-    }
-    translated
 }

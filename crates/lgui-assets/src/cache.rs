@@ -36,15 +36,22 @@ const MAX_ENCODED_RESOURCE_BYTES: usize = 32 * 1024 * 1024;
 #[cfg(any(test, feature = "backend-winit"))]
 const MAX_DECODED_RESOURCE_BYTES: usize = 128 * 1024 * 1024;
 
+/// Reports which images an instance of a memory domain still reaches.
+type ReachabilityFn = dyn Fn(crate::memory::DomainInstanceId, &[ImageRequest]) + Send + Sync;
+
+/// Looks up the decoded bytes of an image request.
+#[cfg(any(test, feature = "renderer-skia"))]
+type BytesFn = dyn Fn(&ImageRequest) -> Option<AssetBytes> + Send + Sync;
+
 #[derive(Clone)]
 pub struct ImageCacheHandle {
     request: Arc<dyn Fn(&ImageRequest) -> ImageStatus + Send + Sync>,
     #[cfg(any(test, feature = "renderer-skia"))]
-    bytes: Arc<dyn Fn(&ImageRequest) -> Option<AssetBytes> + Send + Sync>,
+    bytes: Arc<BytesFn>,
     stats: Arc<dyn Fn() -> ImageCacheStats + Send + Sync>,
     trim: Arc<dyn Fn(usize) -> usize + Send + Sync>,
     set_budget: Arc<dyn Fn(usize) + Send + Sync>,
-    reachability: Arc<dyn Fn(crate::memory::DomainInstanceId, &[ImageRequest]) + Send + Sync>,
+    reachability: Arc<ReachabilityFn>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -307,11 +314,11 @@ fn take_cached_bytes(state: &mut AsyncImageState, key: &str) -> Option<Arc<[u8]>
     entry.used = generation;
     entry.reachable = true;
     let bytes = entry.bytes.clone()?;
-    if entry.policy == ImageCachePolicy::NoStore {
-        if let Some(entry) = state.entries.remove(key) {
-            state.resident_bytes = state.resident_bytes.saturating_sub(entry.resident_bytes);
-            state.evictions = state.evictions.saturating_add(1);
-        }
+    if entry.policy == ImageCachePolicy::NoStore
+        && let Some(entry) = state.entries.remove(key)
+    {
+        state.resident_bytes = state.resident_bytes.saturating_sub(entry.resident_bytes);
+        state.evictions = state.evictions.saturating_add(1);
     }
     Some(bytes)
 }
@@ -327,7 +334,7 @@ fn image_cache_stats(state: &AsyncImageState, budget_bytes: usize) -> ImageCache
             .filter(|entry| entry.reachable)
             .map(|entry| entry.resident_bytes)
             .sum(),
-        budget_bytes: budget_bytes,
+        budget_bytes,
         hits: state.hits,
         misses: state.misses,
         evictions: state.evictions,
@@ -740,15 +747,15 @@ fn evict_unreachable_visible_images(state: &mut AsyncImageState) {
     let evict = state
         .entries
         .iter()
-        .filter_map(|(key, entry)| {
-            (!entry.reachable
+        .filter(|&(_key, entry)| {
+            !entry.reachable
                 && entry.status != ImageStatus::Loading
                 && matches!(
                     entry.policy,
                     ImageCachePolicy::NoStore | ImageCachePolicy::WhileVisible
-                ))
-            .then(|| key.clone())
+                )
         })
+        .map(|(key, _entry)| key.clone())
         .collect::<Vec<_>>();
     for key in evict {
         if let Some(entry) = state.entries.remove(&key) {

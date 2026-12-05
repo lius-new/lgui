@@ -59,9 +59,9 @@ pub fn with_render_resources<R>(
         let icons = context
             .try_resource::<crate::icons::IconRegistration>()
             .map(|registration| Arc::clone(&registration.0));
-        return crate::icons::with_icon_registry(icons, || {
+        crate::icons::with_icon_registry(icons, || {
             resources::with_render_resources(render_resources, render)
-        });
+        })
     }
     #[cfg(not(feature = "svg"))]
     {

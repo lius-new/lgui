@@ -116,9 +116,9 @@ impl ContextRegistry {
         let rendered = self.inner.listener_rendered.borrow();
         let next = self.inner.listener_next.borrow();
         let counts = self.inner.listener_counts.borrow();
-        for component in rendered.iter().copied() {
-            let current = next.get(&component).copied().unwrap_or_default();
-            if let Some(previous) = counts.get(&component) {
+        for component in rendered.iter() {
+            let current = next.get(component).copied().unwrap_or_default();
+            if let Some(previous) = counts.get(component) {
                 assert_eq!(
                     *previous, current,
                     "component {component} changed its receiver-free listener hook count from {previous} to {current}"
@@ -247,11 +247,9 @@ impl ContextRegistry {
                 }
             }
         };
-        if changed {
-            if let Some(consumers) = self.inner.consumers.borrow().get(&key) {
-                for consumer in consumers {
-                    components.mark_dirty(*consumer);
-                }
+        if changed && let Some(consumers) = self.inner.consumers.borrow().get(&key) {
+            for consumer in consumers {
+                components.mark_dirty(*consumer);
             }
         }
         self.inner

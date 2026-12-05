@@ -58,15 +58,17 @@ fn mount_event_root(ui: &UiRuntime, tree: HostTree, root: impl RootComponent) ->
     builder.mount(
         root,
         viewport,
-        &interaction,
-        ui.animations(),
-        ui.component_states(),
-        ui.component_tree(),
-        ui.contexts(),
-        ui.hook_states(),
-        ui.hook_updates(),
-        ui.task_spawner(),
-        ui.effects(),
+        crate::core::RenderServices {
+            interaction: &interaction,
+            animations: ui.animations(),
+            component_states: ui.component_states(),
+            component_tree: ui.component_tree(),
+            contexts: ui.contexts(),
+            hook_states: ui.hook_states(),
+            hook_updates: ui.hook_updates(),
+            task_spawner: ui.task_spawner(),
+            effects: ui.effects(),
+        },
         UiScale::ONE,
     );
     builder.finish()

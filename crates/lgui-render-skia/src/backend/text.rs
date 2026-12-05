@@ -398,29 +398,29 @@ fn paragraph_carets(
     let mut has_caret = vec![false; utf16_boundaries.len()];
     for char_index in 0..utf16_boundaries.len() {
         let utf16_index = utf16_boundaries[char_index];
-        if char_index > 0 {
-            if let Some(rect) = paragraph_caret_rect(
+        if char_index > 0
+            && let Some(rect) = paragraph_caret_rect(
                 paragraph,
                 utf16_boundaries[char_index - 1]..utf16_index,
                 false,
                 offset_x,
                 offset_y,
-            ) {
-                carets.push((char_index, lgui_core::text::TextAffinity::Upstream, rect));
-                has_caret[char_index] = true;
-            }
+            )
+        {
+            carets.push((char_index, lgui_core::text::TextAffinity::Upstream, rect));
+            has_caret[char_index] = true;
         }
-        if char_index + 1 < utf16_boundaries.len() {
-            if let Some(rect) = paragraph_caret_rect(
+        if char_index + 1 < utf16_boundaries.len()
+            && let Some(rect) = paragraph_caret_rect(
                 paragraph,
                 utf16_index..utf16_boundaries[char_index + 1],
                 true,
                 offset_x,
                 offset_y,
-            ) {
-                carets.push((char_index, lgui_core::text::TextAffinity::Downstream, rect));
-                has_caret[char_index] = true;
-            }
+            )
+        {
+            carets.push((char_index, lgui_core::text::TextAffinity::Downstream, rect));
+            has_caret[char_index] = true;
         }
     }
     (carets, has_caret)

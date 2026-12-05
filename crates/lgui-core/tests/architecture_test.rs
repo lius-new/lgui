@@ -290,11 +290,10 @@ fn runtime_has_no_application_platform_or_backend_dependencies() {
     let violations = rust_sources("src")
         .into_iter()
         .flat_map(|(path, source)| {
-            forbidden.iter().filter_map(move |needle| {
-                source
-                    .contains(needle)
-                    .then(|| format!("{} contains `{needle}`", path.display()))
-            })
+            forbidden
+                .iter()
+                .filter(move |needle| source.contains(**needle))
+                .map(move |needle| format!("{} contains `{needle}`", path.display()))
         })
         .collect::<Vec<_>>();
 
@@ -322,11 +321,10 @@ fn typed_commands_and_events_are_transport_free() {
         .into_iter()
         .flat_map(rust_sources)
         .flat_map(|(path, source)| {
-            forbidden.iter().filter_map(move |needle| {
-                source
-                    .contains(needle)
-                    .then(|| format!("{} contains `{needle}`", path.display()))
-            })
+            forbidden
+                .iter()
+                .filter(move |needle| source.contains(**needle))
+                .map(move |needle| format!("{} contains `{needle}`", path.display()))
         })
         .collect::<Vec<_>>();
 
@@ -354,11 +352,10 @@ fn win32_backend_has_no_application_dependencies() {
     let violations = workspace_rust_sources("crates/lgui-platform-win32/src")
         .into_iter()
         .flat_map(|(path, source)| {
-            forbidden.iter().filter_map(move |needle| {
-                source
-                    .contains(needle)
-                    .then(|| format!("{} contains `{needle}`", path.display()))
-            })
+            forbidden
+                .iter()
+                .filter(move |needle| source.contains(**needle))
+                .map(move |needle| format!("{} contains `{needle}`", path.display()))
         })
         .collect::<Vec<_>>();
 
@@ -606,11 +603,8 @@ fn window_and_desktop_services_have_single_owners() {
                 "winit::",
             ]
             .into_iter()
-            .filter_map(move |needle| {
-                source
-                    .contains(needle)
-                    .then(|| format!("{} contains `{needle}`", path.display()))
-            })
+            .filter(move |needle| source.contains(*needle))
+            .map(move |needle| format!("{} contains `{needle}`", path.display()))
         })
         .collect::<Vec<_>>();
     assert!(
@@ -708,11 +702,10 @@ fn portable_skia_contains_no_window_system_adapter_code() {
     let violations = sources
         .into_iter()
         .flat_map(|(path, source)| {
-            forbidden.iter().filter_map(move |needle| {
-                source
-                    .contains(needle)
-                    .then(|| format!("{} contains `{needle}`", path.display()))
-            })
+            forbidden
+                .iter()
+                .filter(move |needle| source.contains(**needle))
+                .map(move |needle| format!("{} contains `{needle}`", path.display()))
         })
         .collect::<Vec<_>>();
     assert!(
@@ -750,13 +743,11 @@ fn framework_renderers_contain_no_liuguang_business_paint_keys() {
     ]
     .into_iter()
     .flat_map(workspace_rust_sources)
-    .into_iter()
     .flat_map(|(path, source)| {
-        forbidden.iter().filter_map(move |needle| {
-            source
-                .contains(needle)
-                .then(|| format!("{} contains `{needle}`", path.display()))
-        })
+        forbidden
+            .iter()
+            .filter(move |needle| source.contains(**needle))
+            .map(move |needle| format!("{} contains `{needle}`", path.display()))
     })
     .collect::<Vec<_>>();
     assert!(

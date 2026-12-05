@@ -129,7 +129,7 @@ fn app(cx: &mut RenderCx<'_, '_>) -> Element {
         .dock(DockSide::Top),
     );
     let footer = footer(toggle);
-    root = root.child(Element::from(footer).dock(DockSide::Bottom));
+    root = root.child(footer.dock(DockSide::Bottom));
     let body = split(
         UiRect::new(16.0, 60.0, 944.0, 660.0),
         Axis::Horizontal,

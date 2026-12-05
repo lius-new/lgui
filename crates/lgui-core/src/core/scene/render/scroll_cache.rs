@@ -21,6 +21,7 @@ struct ScrollRasterCommandSnapshot {
     bytes: usize,
 }
 
+#[derive(Default)]
 struct ScrollRasterCommandCache {
     entries: HashMap<ScrollRasterCommandCacheKey, ScrollRasterCommandSnapshot>,
     tick: u64,
@@ -29,20 +30,6 @@ struct ScrollRasterCommandCache {
     hits: u64,
     misses: u64,
     evictions: u64,
-}
-
-impl Default for ScrollRasterCommandCache {
-    fn default() -> Self {
-        Self {
-            entries: HashMap::new(),
-            tick: 0,
-            bytes: 0,
-            budget_bytes: 0,
-            hits: 0,
-            misses: 0,
-            evictions: 0,
-        }
-    }
 }
 
 fn scroll_raster_command_cache() -> &'static Mutex<ScrollRasterCommandCache> {

@@ -27,7 +27,7 @@ pub use component_state::{
 pub use component_tree::{
     ComponentId, ComponentRuntimeMetrics, ComponentTree, HookId, HookSlotKind,
 };
-pub use context::UiRenderContext;
+pub use context::{RenderServices, UiRenderContext};
 pub(crate) use context_value::stage_current_listener;
 pub use context_value::{ContextProviderGuard, ContextRegistry, try_use_context, use_context};
 pub use effect::{EffectRegistry, IntoEffectCleanup, UiEffect};

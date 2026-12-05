@@ -193,7 +193,7 @@ impl WinitOpenGlRenderer {
         self.window_surface.canvas().clear(SkColor::TRANSPARENT);
         self.window_surface
             .canvas()
-            .draw_image_rect(image, None, &destination, &Paint::default());
+            .draw_image_rect(image, None, destination, &Paint::default());
         let draw_ms = draw_started.elapsed().as_secs_f32() * 1_000.0;
         let flush_started = Instant::now();
         self.skia_context.flush_and_submit();

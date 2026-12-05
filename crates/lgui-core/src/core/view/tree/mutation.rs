@@ -20,10 +20,10 @@ impl HostTree {
         self.projection_changes.changed.insert(node.id.clone());
         self.projection_changes.structure_changed = true;
         self.mark_runtime_sync_for_insert(&node);
-        if let Some(parent_id) = node.parent.as_ref() {
-            if let Some(parent) = self.node_mut(parent_id) {
-                parent.children.push(node.id.clone());
-            }
+        if let Some(parent_id) = node.parent.as_ref()
+            && let Some(parent) = self.node_mut(parent_id)
+        {
+            parent.children.push(node.id.clone());
         }
         if let Some(owner) = node.component_owner {
             Arc::make_mut(&mut self.owners)
@@ -58,10 +58,10 @@ impl HostTree {
             self.mark_runtime_sync_for_update(&previous, &node);
             let previous_owner = self.nodes[index].component_owner;
             if previous_owner != node.component_owner {
-                if let Some(owner) = previous_owner {
-                    if let Some(ids) = Arc::make_mut(&mut self.owners).get_mut(&owner) {
-                        ids.remove(&node.id);
-                    }
+                if let Some(owner) = previous_owner
+                    && let Some(ids) = Arc::make_mut(&mut self.owners).get_mut(&owner)
+                {
+                    ids.remove(&node.id);
                 }
                 if let Some(owner) = node.component_owner {
                     Arc::make_mut(&mut self.owners)

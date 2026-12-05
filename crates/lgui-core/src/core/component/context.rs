@@ -6,6 +6,20 @@ use super::{
 };
 use std::sync::Arc;
 
+/// The runtime registries one render reads and updates.
+#[derive(Clone, Copy)]
+pub struct RenderServices<'a> {
+    pub interaction: &'a UiInteractionState,
+    pub animations: &'a AnimationRegistry,
+    pub component_states: &'a ComponentStateStore,
+    pub component_tree: &'a ComponentTree,
+    pub contexts: &'a ContextRegistry,
+    pub hook_states: &'a HookStateStore,
+    pub hook_updates: &'a Arc<UiUpdateQueue>,
+    pub task_spawner: Option<&'a UiTaskSpawner>,
+    pub effects: &'a EffectRegistry,
+}
+
 #[derive(Clone, Copy)]
 pub struct UiRenderContext<'a> {
     interaction: &'a UiInteractionState,
@@ -22,19 +36,18 @@ pub struct UiRenderContext<'a> {
 }
 
 impl<'a> UiRenderContext<'a> {
-    pub fn new(
-        interaction: &'a UiInteractionState,
-        animations: &'a AnimationRegistry,
-        component_states: &'a ComponentStateStore,
-        component_tree: &'a ComponentTree,
-        contexts: &'a ContextRegistry,
-        hook_states: &'a HookStateStore,
-        hook_updates: &'a Arc<UiUpdateQueue>,
-        task_spawner: Option<&'a UiTaskSpawner>,
-        effects: &'a EffectRegistry,
-        viewport: UiRect,
-        scale: UiScale,
-    ) -> Self {
+    pub fn new(services: RenderServices<'a>, viewport: UiRect, scale: UiScale) -> Self {
+        let RenderServices {
+            interaction,
+            animations,
+            component_states,
+            component_tree,
+            contexts,
+            hook_states,
+            hook_updates,
+            task_spawner,
+            effects,
+        } = services;
         Self {
             interaction,
             animations,

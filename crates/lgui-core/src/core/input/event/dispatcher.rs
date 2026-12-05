@@ -181,20 +181,20 @@ impl UiEventDispatcher {
         if let Some(hit) = pressed_hit {
             events.push(UiEvent::PointerReleased { hit, pointer });
         }
-        if let Some(hit) = hit {
-            if previous == Some(hit.id.clone()) {
-                if hit.policy.focus {
-                    let previous_focus = self.state.focused.clone();
-                    self.state.focused = Some(hit.id.clone());
-                    if previous_focus != self.state.focused {
-                        events.push(UiEvent::FocusChanged {
-                            previous: previous_focus,
-                            current: Some(hit.clone()),
-                        });
-                    }
+        if let Some(hit) = hit
+            && previous == Some(hit.id.clone())
+        {
+            if hit.policy.focus {
+                let previous_focus = self.state.focused.clone();
+                self.state.focused = Some(hit.id.clone());
+                if previous_focus != self.state.focused {
+                    events.push(UiEvent::FocusChanged {
+                        previous: previous_focus,
+                        current: Some(hit.clone()),
+                    });
                 }
-                events.push(UiEvent::Clicked(hit));
             }
+            events.push(UiEvent::Clicked(hit));
         }
         events
     }
@@ -345,7 +345,7 @@ impl UiEventDispatcher {
             .state
             .hovered
             .as_ref()
-            .is_some_and(|id| tree.node(id).map_or(true, |node| !node.event_policy.hover))
+            .is_some_and(|id| tree.node(id).is_none_or(|node| !node.event_policy.hover))
         {
             let previous = self.state.hovered.clone();
             self.state.hovered = None;
@@ -358,7 +358,7 @@ impl UiEventDispatcher {
             .state
             .pressed
             .as_ref()
-            .is_some_and(|id| tree.node(id).map_or(true, |node| !node.event_policy.press))
+            .is_some_and(|id| tree.node(id).is_none_or(|node| !node.event_policy.press))
         {
             let previous = self.state.pressed.clone();
             self.state.pressed = None;

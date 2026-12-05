@@ -5,7 +5,7 @@ use crate::core::Color;
 fn shadow_uses_alpha_not_rgb_or_surface_bounds() {
     let mut pixels = vec![0; 9 * 5 * 4];
     pixels[(2 * 9 + 2) * 4..][..4].copy_from_slice(&[0, 0, 0, 128]);
-    pixels[(1 * 9 + 1) * 4..][..4].copy_from_slice(&[255, 255, 255, 0]);
+    pixels[(9 + 1) * 4..][..4].copy_from_slice(&[255, 255, 255, 0]);
     composite_shadow(
         &mut pixels,
         9,
@@ -16,7 +16,7 @@ fn shadow_uses_alpha_not_rgb_or_surface_bounds() {
             .offset(3.0, 0.0),
     );
     assert_eq!(&pixels[(2 * 9 + 5) * 4..][..4], &[0, 0, 64, 64]);
-    assert_eq!(pixels[(1 * 9 + 4) * 4 + 3], 0);
+    assert_eq!(pixels[(9 + 4) * 4 + 3], 0);
     assert_eq!(pixels[(2 * 9 + 2) * 4 + 3], 128);
 }
 

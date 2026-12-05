@@ -38,9 +38,12 @@ impl fmt::Display for NotificationError {
 
 impl std::error::Error for NotificationError {}
 
+/// Shows one notification.
+type ShowFn = dyn Fn(&Notification) -> Result<(), NotificationError> + Send + Sync;
+
 #[derive(Clone)]
 pub struct NotificationHandle {
-    show: Arc<dyn Fn(&Notification) -> Result<(), NotificationError> + Send + Sync>,
+    show: Arc<ShowFn>,
 }
 
 impl NotificationHandle {

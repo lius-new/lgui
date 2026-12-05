@@ -4,7 +4,7 @@ use crate::core::{ComponentActionOutcome, ComponentState, UiAction};
 
 use super::model::{CHANGE_EVENT, SCROLL_ACTION, SELECT_ACTION, SELECT_WHEEL_ROWS, TOGGLE_ACTION};
 
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub(super) struct SelectState {
     pub(super) open: bool,
     pub(super) selected: usize,
@@ -12,19 +12,6 @@ pub(super) struct SelectState {
     pub(super) visible_count: usize,
     pub(super) scroll_start: usize,
     pub(super) enabled: bool,
-}
-
-impl Default for SelectState {
-    fn default() -> Self {
-        Self {
-            open: false,
-            selected: 0,
-            option_count: 0,
-            visible_count: 0,
-            scroll_start: 0,
-            enabled: false,
-        }
-    }
 }
 
 impl SelectState {

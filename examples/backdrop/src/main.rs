@@ -108,44 +108,47 @@ fn apply_acrylic_backdrop() {
 
     // Windows 10 fallback: the undocumented accent-policy API.
     unsafe fn win10_acrylic(hwnd: HWND) {
-        const WCA_ACCENT_POLICY: i32 = 19;
-        const ACCENT_ENABLE_ACRYLICBLURBEHIND: i32 = 4;
+        unsafe {
+            const WCA_ACCENT_POLICY: i32 = 19;
+            const ACCENT_ENABLE_ACRYLICBLURBEHIND: i32 = 4;
 
-        #[repr(C)]
-        struct AccentPolicy {
-            accent_state: i32,
-            accent_flags: i32,
-            gradient_color: u32,
-            animation_id: i32,
+            #[repr(C)]
+            struct AccentPolicy {
+                accent_state: i32,
+                accent_flags: i32,
+                gradient_color: u32,
+                animation_id: i32,
+            }
+            #[repr(C)]
+            struct CompositionData {
+                attribute: i32,
+                data: *mut c_void,
+                size_of_data: usize,
+            }
+            type SetCompositionFn = unsafe extern "system" fn(HWND, *const CompositionData) -> i32;
+
+            let Ok(module) = GetModuleHandleW(w!("user32.dll")) else {
+                return;
+            };
+            let Some(procedure) = GetProcAddress(module, s!("SetWindowCompositionAttribute"))
+            else {
+                return;
+            };
+            let set_composition: SetCompositionFn = std::mem::transmute(procedure);
+
+            let mut accent = AccentPolicy {
+                accent_state: ACCENT_ENABLE_ACRYLICBLURBEHIND,
+                accent_flags: 2,
+                gradient_color: 0,
+                animation_id: 0,
+            };
+            let data = CompositionData {
+                attribute: WCA_ACCENT_POLICY,
+                data: &mut accent as *mut AccentPolicy as *mut c_void,
+                size_of_data: std::mem::size_of::<AccentPolicy>(),
+            };
+            let _ = set_composition(hwnd, &data);
         }
-        #[repr(C)]
-        struct CompositionData {
-            attribute: i32,
-            data: *mut c_void,
-            size_of_data: usize,
-        }
-        type SetCompositionFn = unsafe extern "system" fn(HWND, *const CompositionData) -> i32;
-
-        let Ok(module) = GetModuleHandleW(w!("user32.dll")) else {
-            return;
-        };
-        let Some(procedure) = GetProcAddress(module, s!("SetWindowCompositionAttribute")) else {
-            return;
-        };
-        let set_composition: SetCompositionFn = std::mem::transmute(procedure);
-
-        let mut accent = AccentPolicy {
-            accent_state: ACCENT_ENABLE_ACRYLICBLURBEHIND,
-            accent_flags: 2,
-            gradient_color: 0,
-            animation_id: 0,
-        };
-        let data = CompositionData {
-            attribute: WCA_ACCENT_POLICY,
-            data: &mut accent as *mut AccentPolicy as *mut c_void,
-            size_of_data: std::mem::size_of::<AccentPolicy>(),
-        };
-        let _ = set_composition(hwnd, &data);
     }
 
     for _ in 0..200 {

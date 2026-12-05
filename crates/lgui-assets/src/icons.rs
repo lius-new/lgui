@@ -18,7 +18,7 @@ impl SvgIconSource {
             Self::Bytes(bytes) => std::str::from_utf8(bytes)
                 .ok()
                 .map(|svg| Cow::Owned(svg.to_owned())),
-            Self::Icon(icon) => Some(Cow::Owned(icondata_to_svg(*icon))),
+            Self::Icon(icon) => Some(Cow::Owned(icondata_to_svg(icon))),
         }
     }
 }
@@ -157,36 +157,6 @@ fn inline_path_svg(key: &str) -> Option<Cow<'static, str>> {
     )))
 }
 
-#[cfg(test)]
-mod inline_path_tests {
-    use super::*;
-    #[test]
-    fn inline_paths_use_the_normal_icon_resolver_without_registration() {
-        let key = "svg-path:20x20:M10 2A8 8 0 0 0 2 10H4A6 6 0 0 1 10 4Z";
-        let source = SvgIconRegistry::new().resolve(key).unwrap();
-        assert!(source.contains("viewBox=\"0 0 20 20\""));
-        assert!(source.contains("fill=\"currentColor\""));
-        assert!(source.contains("M10 2A8"));
-        assert!(builtin_svg(key).is_some());
-        assert!(SvgIconRegistry::new().resolve("close").is_some());
-    }
-    #[test]
-    fn inline_paths_reject_xml_resources_and_unbounded_input() {
-        for key in [
-            "svg-path:0x24:M0 0",
-            "svg-path:NaNx24:M0 0",
-            "svg-path:4097x24:M0 0",
-            "svg-path:24x24:",
-            "svg-path:24x24:<svg/>",
-            "svg-path:24x24:M0 0\"/>",
-            "svg-path:24x24:url(test)",
-        ] {
-            assert!(inline_path_svg(key).is_none(), "{key}");
-        }
-        assert!(inline_path_svg(&format!("svg-path:24x24:M0 0{}", "L1 1".repeat(100))).is_none());
-    }
-}
-
 fn icondata_to_svg(icon: icondata::Icon) -> String {
     let mut svg = String::from("<svg xmlns=\"http://www.w3.org/2000/svg\"");
     push_svg_attr(&mut svg, "style", icon.style);
@@ -218,3 +188,33 @@ fn push_svg_attr(svg: &mut String, name: &str, value: Option<&'static str>) {
 
 const COPY: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" opacity="currentOpacity"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>"#;
 const ARROW_LEFT: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" opacity="currentOpacity"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></svg>"#;
+
+#[cfg(test)]
+mod inline_path_tests {
+    use super::*;
+    #[test]
+    fn inline_paths_use_the_normal_icon_resolver_without_registration() {
+        let key = "svg-path:20x20:M10 2A8 8 0 0 0 2 10H4A6 6 0 0 1 10 4Z";
+        let source = SvgIconRegistry::new().resolve(key).unwrap();
+        assert!(source.contains("viewBox=\"0 0 20 20\""));
+        assert!(source.contains("fill=\"currentColor\""));
+        assert!(source.contains("M10 2A8"));
+        assert!(builtin_svg(key).is_some());
+        assert!(SvgIconRegistry::new().resolve("close").is_some());
+    }
+    #[test]
+    fn inline_paths_reject_xml_resources_and_unbounded_input() {
+        for key in [
+            "svg-path:0x24:M0 0",
+            "svg-path:NaNx24:M0 0",
+            "svg-path:4097x24:M0 0",
+            "svg-path:24x24:",
+            "svg-path:24x24:<svg/>",
+            "svg-path:24x24:M0 0\"/>",
+            "svg-path:24x24:url(test)",
+        ] {
+            assert!(inline_path_svg(key).is_none(), "{key}");
+        }
+        assert!(inline_path_svg(&format!("svg-path:24x24:M0 0{}", "L1 1".repeat(100))).is_none());
+    }
+}

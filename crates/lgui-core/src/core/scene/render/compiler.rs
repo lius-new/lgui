@@ -185,33 +185,33 @@ fn compile_layer_primitives(
             phase: node.render_phase,
         });
     }
-    if node.kind == UiNodeKind::ClipPath {
-        if let Some(path) = node.path.clone() {
-            let commands = compile_clip_commands(tree, node, skip, include_popup_subtree);
-            let child_signature = command_signature(&commands);
-            list.push(ScenePrimitive::ClipPath {
-                id: node.id.clone(),
-                rect: node.clip_rect.unwrap_or(node.layout_rect),
-                path,
-                commands,
-                child_signature,
-                phase: node.render_phase,
-            });
-        }
+    if node.kind == UiNodeKind::ClipPath
+        && let Some(path) = node.path.clone()
+    {
+        let commands = compile_clip_commands(tree, node, skip, include_popup_subtree);
+        let child_signature = command_signature(&commands);
+        list.push(ScenePrimitive::ClipPath {
+            id: node.id.clone(),
+            rect: node.clip_rect.unwrap_or(node.layout_rect),
+            path,
+            commands,
+            child_signature,
+            phase: node.render_phase,
+        });
     }
-    if let UiNodeKind::ContentBlur = node.kind {
-        if let Some(style) = node.content_blur_style.as_deref().copied() {
-            let commands = compile_static_layer_commands(tree, node, skip, include_popup_subtree);
-            let child_signature = command_signature(&commands);
-            list.push(ScenePrimitive::ContentBlur {
-                id: node.id.clone(),
-                rect: node.layout_rect,
-                style,
-                commands,
-                child_signature,
-                phase: node.render_phase,
-            });
-        }
+    if let UiNodeKind::ContentBlur = node.kind
+        && let Some(style) = node.content_blur_style.as_deref().copied()
+    {
+        let commands = compile_static_layer_commands(tree, node, skip, include_popup_subtree);
+        let child_signature = command_signature(&commands);
+        list.push(ScenePrimitive::ContentBlur {
+            id: node.id.clone(),
+            rect: node.layout_rect,
+            style,
+            commands,
+            child_signature,
+            phase: node.render_phase,
+        });
     }
 }
 
@@ -424,15 +424,15 @@ fn push_node_commands_into(mut push: impl FnMut(ScenePrimitive), node: &UiNode) 
             phase: node.render_phase,
         });
     }
-    if let UiNodeKind::Ellipse = node.kind {
-        if node.style.fill.is_some() || node.style.stroke.is_some() {
-            push(ScenePrimitive::Ellipse {
-                id: node.id.clone(),
-                rect: node.layout_rect,
-                style: node.style,
-                phase: node.render_phase,
-            });
-        }
+    if let UiNodeKind::Ellipse = node.kind
+        && (node.style.fill.is_some() || node.style.stroke.is_some())
+    {
+        push(ScenePrimitive::Ellipse {
+            id: node.id.clone(),
+            rect: node.layout_rect,
+            style: node.style,
+            phase: node.render_phase,
+        });
     }
     if let (Some(text), Some(style)) = (
         node.display_text.clone().or_else(|| node.text.clone()),
@@ -455,16 +455,16 @@ fn push_node_commands_into(mut push: impl FnMut(ScenePrimitive), node: &UiNode) 
             phase: node.render_phase,
         });
     }
-    if let UiNodeKind::Line = node.kind {
-        if let Some(stroke) = node.style.stroke {
-            push(ScenePrimitive::Line {
-                id: node.id.clone(),
-                start: super::Point::new(node.layout_rect.left, node.layout_rect.top),
-                end: super::Point::new(node.layout_rect.right, node.layout_rect.bottom),
-                stroke,
-                phase: node.render_phase,
-            });
-        }
+    if let UiNodeKind::Line = node.kind
+        && let Some(stroke) = node.style.stroke
+    {
+        push(ScenePrimitive::Line {
+            id: node.id.clone(),
+            start: super::Point::new(node.layout_rect.left, node.layout_rect.top),
+            end: super::Point::new(node.layout_rect.right, node.layout_rect.bottom),
+            stroke,
+            phase: node.render_phase,
+        });
     }
     push_media_commands(&mut push, node);
 }
@@ -513,10 +513,10 @@ fn push_shadowed(
     };
     // A shadowed compositing node needs two independent retained surfaces.
     for command in &mut nested {
-        if let ScenePrimitive::CompositingLayer { id, .. } = command {
-            if *id == node.id {
-                *id = UiId::owned(format!("{}.__shadow_content", node.id.as_str()));
-            }
+        if let ScenePrimitive::CompositingLayer { id, .. } = command
+            && *id == node.id
+        {
+            *id = UiId::owned(format!("{}.__shadow_content", node.id.as_str()));
         }
     }
     let rect = shadow.paint_bounds(content_bounds.union(node.paint_bounds));
@@ -641,84 +641,84 @@ fn push_layer_node(
 }
 
 fn push_media_commands(push: &mut impl FnMut(ScenePrimitive), node: &UiNode) {
-    if let UiNodeKind::Path = node.kind {
-        if let Some(path) = node.path.clone() {
-            push(ScenePrimitive::Path {
-                id: node.id.clone(),
-                rect: node.layout_rect,
-                path,
-                style: node.path_style,
-                phase: node.render_phase,
-            });
-        }
+    if let UiNodeKind::Path = node.kind
+        && let Some(path) = node.path.clone()
+    {
+        push(ScenePrimitive::Path {
+            id: node.id.clone(),
+            rect: node.layout_rect,
+            path,
+            style: node.path_style,
+            phase: node.render_phase,
+        });
     }
-    if let UiNodeKind::Image = node.kind {
-        if let Some(request) = node.image_request.as_ref() {
-            push(ScenePrimitive::Image {
-                id: node.id.clone(),
-                rect: node.layout_rect,
-                source: request.source().clone(),
-                request: ImageRequest::clone(request),
-                fit: node.image_fit,
-                blur: node.image_blur.as_deref().copied(),
-                phase: node.render_phase,
-            });
-        }
+    if let UiNodeKind::Image = node.kind
+        && let Some(request) = node.image_request.as_ref()
+    {
+        push(ScenePrimitive::Image {
+            id: node.id.clone(),
+            rect: node.layout_rect,
+            source: request.source().clone(),
+            request: ImageRequest::clone(request),
+            fit: node.image_fit,
+            blur: node.image_blur.as_deref().copied(),
+            phase: node.render_phase,
+        });
     }
-    if let UiNodeKind::Icon = node.kind {
-        if let Some(key) = &node.icon_key {
-            push(ScenePrimitive::Icon {
-                id: node.id.clone(),
-                rect: node.layout_rect,
-                key: key.clone(),
-                style: node.icon_style,
-                phase: node.render_phase,
-            });
-        }
+    if let UiNodeKind::Icon = node.kind
+        && let Some(key) = &node.icon_key
+    {
+        push(ScenePrimitive::Icon {
+            id: node.id.clone(),
+            rect: node.layout_rect,
+            key: key.clone(),
+            style: node.icon_style,
+            phase: node.render_phase,
+        });
     }
-    if let UiNodeKind::Glow = node.kind {
-        if let Some((color, alpha)) = node.glow {
-            push(ScenePrimitive::Glow {
-                id: node.id.clone(),
-                rect: node.layout_rect,
-                color,
-                alpha,
-                phase: node.render_phase,
-            });
-        }
+    if let UiNodeKind::Glow = node.kind
+        && let Some((color, alpha)) = node.glow
+    {
+        push(ScenePrimitive::Glow {
+            id: node.id.clone(),
+            rect: node.layout_rect,
+            color,
+            alpha,
+            phase: node.render_phase,
+        });
     }
-    if let UiNodeKind::BackdropBlur = node.kind {
-        if let Some(style) = node.backdrop_blur_style.as_deref().copied() {
-            push(ScenePrimitive::BackdropBlur {
-                id: node.id.clone(),
-                rect: node.layout_rect,
-                style,
-                phase: node.render_phase,
-            });
-        }
+    if let UiNodeKind::BackdropBlur = node.kind
+        && let Some(style) = node.backdrop_blur_style.as_deref().copied()
+    {
+        push(ScenePrimitive::BackdropBlur {
+            id: node.id.clone(),
+            rect: node.layout_rect,
+            style,
+            phase: node.render_phase,
+        });
     }
-    if let UiNodeKind::BackdropBlurPath = node.kind {
-        if let (Some(style), Some(path)) = (
+    if let UiNodeKind::BackdropBlurPath = node.kind
+        && let (Some(style), Some(path)) = (
             node.backdrop_blur_style.as_deref().copied(),
             node.path.clone(),
-        ) {
-            push(ScenePrimitive::BackdropBlurPath {
-                id: node.id.clone(),
-                rect: node.layout_rect,
-                path,
-                style,
-                phase: node.render_phase,
-            });
-        }
+        )
+    {
+        push(ScenePrimitive::BackdropBlurPath {
+            id: node.id.clone(),
+            rect: node.layout_rect,
+            path,
+            style,
+            phase: node.render_phase,
+        });
     }
-    if let UiNodeKind::Overlay = node.kind {
-        if let Some(style) = node.overlay_style.as_deref().cloned() {
-            push(ScenePrimitive::Overlay {
-                id: node.id.clone(),
-                rect: node.layout_rect,
-                style,
-                phase: node.render_phase,
-            });
-        }
+    if let UiNodeKind::Overlay = node.kind
+        && let Some(style) = node.overlay_style.as_deref().cloned()
+    {
+        push(ScenePrimitive::Overlay {
+            id: node.id.clone(),
+            rect: node.layout_rect,
+            style,
+            phase: node.render_phase,
+        });
     }
 }

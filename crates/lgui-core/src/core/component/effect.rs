@@ -181,10 +181,10 @@ impl EffectRegistry {
                 continue;
             }
             let cleanup = (pending.run)();
-            if let Some(entry) = self.entries.borrow_mut().get_mut(&pending.id) {
-                if entry.generation == pending.generation {
-                    entry.cleanup = cleanup;
-                }
+            if let Some(entry) = self.entries.borrow_mut().get_mut(&pending.id)
+                && entry.generation == pending.generation
+            {
+                entry.cleanup = cleanup;
             }
         }
     }

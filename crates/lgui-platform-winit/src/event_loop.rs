@@ -5,7 +5,7 @@ use winit::platform::windows::WindowAttributesExtWindows;
 
 pub(crate) enum WinitUserEvent {
     Task(ApplicationTask),
-    Window(WindowCommand),
+    Window(Box<WindowCommand>),
     Wake(WindowId),
     RequestAllFrames,
     #[cfg(all(feature = "tray-win32", target_os = "windows"))]
@@ -56,7 +56,6 @@ impl ApplicationHandler<WinitUserEvent> for WinitHost {
                 );
                 self.exit_requested = true;
                 event_loop.exit();
-                return;
             }
             #[cfg(all(feature = "tray-win32", target_os = "windows"))]
             if let Some(registration) = self.context.try_resource::<TrayRegistration>() {
@@ -101,7 +100,7 @@ impl ApplicationHandler<WinitUserEvent> for WinitHost {
     fn user_event(&mut self, event_loop: &ActiveEventLoop, event: WinitUserEvent) {
         match event {
             WinitUserEvent::Task(task) => task(),
-            WinitUserEvent::Window(command) => self.handle_command(event_loop, command),
+            WinitUserEvent::Window(command) => self.handle_command(event_loop, *command),
             WinitUserEvent::Wake(id) => {
                 if let Some(window) = self.window_by_id_mut(&id) {
                     window.apply_pending_updates();
@@ -167,10 +166,11 @@ impl ApplicationHandler<WinitUserEvent> for WinitHost {
             {
                 window.advance_animation(now);
             }
-            if window.visible && !window.occluded {
-                if let Some(next) = window.next_frame {
-                    deadline = Some(deadline.map_or(next, |current: Instant| current.min(next)));
-                }
+            if window.visible
+                && !window.occluded
+                && let Some(next) = window.next_frame
+            {
+                deadline = Some(deadline.map_or(next, |current: Instant| current.min(next)));
             }
         }
         event_loop.set_control_flow(deadline.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
@@ -202,10 +202,10 @@ fn open_native_window(
     #[cfg_attr(not(target_os = "windows"), allow(unused_mut))]
     let mut attributes = setup.attributes;
     #[cfg(target_os = "windows")]
-    if let Some(owner) = setup.owner {
-        if let Ok(owned) = super::winit_windows::with_owner(attributes.clone(), owner) {
-            attributes = owned;
-        }
+    if let Some(owner) = setup.owner
+        && let Ok(owned) = super::winit_windows::with_owner(attributes.clone(), owner)
+    {
+        attributes = owned;
     }
     let native = event_loop
         .create_window(attributes)
