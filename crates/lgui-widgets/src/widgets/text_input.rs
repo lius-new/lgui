@@ -654,6 +654,62 @@ fn apply_key(
     }
     handled
 }
+/// Multiline input keeps line breaks as `\n`; single-line input drops them.
+fn normalize_line_breaks(text: &str, multiline: bool) -> String {
+    if multiline {
+        text.replace("\r\n", "\n").replace('\r', "\n")
+    } else {
+        text.replace(['\n', '\r'], "")
+    }
+}
+fn wrap_for_multiline(style: TextStyle, multiline: bool) -> TextStyle {
+    if multiline {
+        style
+            .wrap(TextWrap::Words)
+            .vertical_align(lgui_core::text::TextVerticalAlign::Top)
+    } else {
+        style
+    }
+}
+/// The drawn text must span every wrapped row the layout measures; a scrolled `bounds` would
+/// otherwise cut off the last rows while the caret is still placed on them.
+fn text_draw_bounds(
+    measured: Option<&TextLayout>,
+    bounds: UiRect,
+    inner: UiRect,
+    multiline: bool,
+) -> UiRect {
+    if multiline {
+        let rows = measured.map_or(0.0, |l| l.height);
+        UiRect::new(
+            bounds.left,
+            bounds.top,
+            bounds.right,
+            bounds.top + rows.max(inner.height()),
+        )
+    } else {
+        UiRect::new(
+            bounds.left,
+            bounds.top,
+            bounds.left + 1_000_000.0,
+            bounds.bottom,
+        )
+    }
+}
+/// An empty layout has no glyph to place a caret on, so the start of a one-character line is
+/// measured to get the line's caret rect.
+fn caret_rect(
+    model: &TextInputModel,
+    measured: Option<&TextLayout>,
+    bounds: UiRect,
+    style: TextStyle,
+    mode: InputMode,
+) -> Option<UiRect> {
+    let index = display_cursor(model, mode.password);
+    measured
+        .and_then(|l| l.caret_rect(index))
+        .or_else(|| layout("M", bounds, style, mode.multiline).and_then(|l| l.caret_rect(0)))
+}
 impl From<TextInput> for Element {
     fn from(w: TextInput) -> Self {
         let TextInput {
@@ -752,11 +808,7 @@ impl From<TextInput> for Element {
                     .radius(tokens.radii.medium as f32),
                 default,
             ));
-            if multiline {
-                text_style = text_style
-                    .wrap(TextWrap::Words)
-                    .vertical_align(lgui_core::text::TextVerticalAlign::Top);
-            }
+            text_style = wrap_for_multiline(text_style, multiline);
             let padding = (tokens.spacing.sm.max(0) as f32)
                 .min(rect.width().max(0.0) / 2.0)
                 .min(rect.height().max(0.0) / 2.0);
@@ -802,12 +854,7 @@ impl From<TextInput> for Element {
             }
             let showing_placeholder = value.is_empty();
             let (value, shown_style) = if showing_placeholder {
-                let mut style = placeholder_style.unwrap_or(text_style);
-                if multiline {
-                    style = style
-                        .wrap(TextWrap::Words)
-                        .vertical_align(lgui_core::text::TextVerticalAlign::Top);
-                }
+                let style = wrap_for_multiline(placeholder_style.unwrap_or(text_style), multiline);
                 (placeholder.clone(), style)
             } else {
                 (value, text_style)
@@ -815,36 +862,12 @@ impl From<TextInput> for Element {
             // The drawn text must span every wrapped row the layout measures; a
             // scrolled `bounds` would otherwise cut off the last rows while the
             // caret is still placed on them.
-            let text_bounds = if multiline {
-                let rows = measured.as_ref().map_or(0.0, |l| l.height);
-                UiRect::new(
-                    bounds.left,
-                    bounds.top,
-                    bounds.right,
-                    bounds.top + rows.max(inner.height()),
-                )
-            } else {
-                UiRect::new(
-                    bounds.left,
-                    bounds.top,
-                    bounds.left + 1_000_000.0,
-                    bounds.bottom,
-                )
-            };
+            let text_bounds = text_draw_bounds(measured.as_ref(), bounds, inner, multiline);
             content = content.child(
                 UiElement::text(cx.auto_id(), text_bounds, value, shown_style).paint_bounds(inner),
             );
             if m.focused {
-                let index = display_cursor(&m, password);
-                // An empty layout has no glyph to place a caret on, so measure the
-                // start of a one-character line to get the line's caret rect.
-                let caret = measured
-                    .as_ref()
-                    .and_then(|l| l.caret_rect(index))
-                    .or_else(|| {
-                        layout("M", bounds, text_style, multiline).and_then(|l| l.caret_rect(0))
-                    });
-                if let Some(caret) = caret {
+                if let Some(caret) = caret_rect(&m, measured.as_ref(), bounds, text_style, mode) {
                     root = root.ime_cursor_rect(caret);
                     content = content.child(UiElement::panel(
                         cx.auto_id(),
@@ -863,11 +886,7 @@ impl From<TextInput> for Element {
                     let mut next = before.clone();
                     next.select_all();
                     let value = action.payload_value().unwrap_or_default();
-                    next.replace_selection(&if multiline {
-                        value.replace("\r\n", "\n").replace('\r', "\n")
-                    } else {
-                        value.replace(['\n', '\r'], "")
-                    });
+                    next.replace_selection(&normalize_line_breaks(value, multiline));
                     commit(
                         &semantic_model,
                         before,
@@ -907,11 +926,7 @@ impl From<TextInput> for Element {
             cx.prevent_default();
             let before = model.get();
             let mut next = before.clone();
-            next.replace_selection(&if multiline {
-                text.replace("\r\n", "\n").replace('\r', "\n")
-            } else {
-                text.replace(['\n', '\r'], "")
-            });
+            next.replace_selection(&normalize_line_breaks(&text, multiline));
             keep_visible(
                 &mut next,
                 &edit_geometry.lock().expect("input geometry poisoned"),
