@@ -16,6 +16,7 @@ use super::{HostTree, UiId, UiUpdateQueue};
 use crate::core::UiNode;
 
 /// Rewrites a node in place.
+#[doc(hidden)]
 pub type NodePatch = Arc<dyn Fn(&mut UiNode) + Send + Sync + 'static>;
 type Apply = NodePatch;
 
@@ -70,6 +71,7 @@ where
 
 /// One property patch of one element, driven by one signal.
 #[derive(Clone)]
+#[doc(hidden)]
 pub struct NodeBinding {
     pub(crate) key: usize,
     pub(crate) apply: Apply,
@@ -92,6 +94,7 @@ impl NodeBinding {
 /// Which nodes follow which signal. Entries outlive a render so a reused component keeps its
 /// bindings; they are replaced when the element is mounted again and dropped with their node.
 #[derive(Default)]
+#[doc(hidden)]
 pub struct SignalBindings {
     by_signal: RefCell<HashMap<usize, Vec<Registered>>>,
 }

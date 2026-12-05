@@ -283,6 +283,7 @@ pub enum UiEvent {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[doc(hidden)]
 pub struct UiInteractionState {
     pub hovered: Option<UiId>,
     pub pressed: Option<UiId>,

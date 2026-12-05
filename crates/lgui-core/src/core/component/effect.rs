@@ -43,6 +43,7 @@ struct PendingEffect {
 }
 
 #[derive(Default)]
+#[doc(hidden)]
 pub struct EffectRegistry {
     entries: RefCell<HashMap<HookId, EffectEntry>>,
     staged: RefCell<Vec<StagedEffect>>,

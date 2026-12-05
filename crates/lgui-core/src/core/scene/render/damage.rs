@@ -2,6 +2,7 @@ use super::{primitive::*, *};
 
 /// Computes the pixels that can change when a retained layer replaces one command list with
 /// another. Returned rectangles use the same local coordinate space as `previous` and `next`.
+#[doc(hidden)]
 pub fn compositing_layer_damage(
     previous: &[ScenePrimitive],
     next: &[ScenePrimitive],

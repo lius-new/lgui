@@ -34,6 +34,7 @@ struct StagedListenerEffect {
 }
 
 #[derive(Clone, Default)]
+#[doc(hidden)]
 pub struct ContextRegistry {
     inner: Rc<ContextRegistryState>,
 }
@@ -53,6 +54,7 @@ struct ContextRegistryState {
     render_active: Cell<bool>,
 }
 
+#[doc(hidden)]
 pub struct ContextProviderGuard<'a> {
     registry: &'a ContextRegistry,
     value_type: TypeId,

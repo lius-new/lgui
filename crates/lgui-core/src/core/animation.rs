@@ -125,6 +125,7 @@ fn smootherstep(value: f32) -> f32 {
 }
 
 #[derive(Default)]
+#[doc(hidden)]
 pub struct AnimationRegistry {
     values: HashMap<(UiId, AnimProperty), AnimatedValue>,
     dirty_ids: HashSet<UiId>,
@@ -279,6 +280,7 @@ fn move_towards(current: f32, target: f32, step: f32) -> f32 {
 }
 
 #[derive(Clone)]
+#[doc(hidden)]
 pub struct AnimationSnapshot<'a> {
     registry: &'a AnimationRegistry,
     id: UiId,

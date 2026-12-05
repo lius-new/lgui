@@ -1,5 +1,6 @@
 use super::{primitive::*, scene::*, scroll_cache::*, signature::*, transform::*, *};
 
+#[doc(hidden)]
 pub fn compile_scene(tree: &HostTree) -> Scene {
     let mut list = Scene::new();
     let mut skip = HashSet::new();
@@ -135,6 +136,7 @@ pub fn compile_scene(tree: &HostTree) -> Scene {
 /// Returns the retained scene roots in backend paint order without compiling their primitives.
 /// Descendants owned by clip/static/raster containers are represented by that container root;
 /// popup descendants remain independent roots so they preserve popup z-order semantics.
+#[doc(hidden)]
 pub fn scene_root_ids(tree: &HostTree) -> Vec<UiId> {
     let mut roots = Vec::new();
     let mut skip = HashSet::new();
@@ -174,6 +176,7 @@ pub fn scene_root_ids(tree: &HostTree) -> Vec<UiId> {
 
 /// Compiles one retained scene root. Normal commits call this only for inserted or paint-dirty
 /// roots; unchanged roots keep their previously committed primitive vectors.
+#[doc(hidden)]
 pub fn compile_scene_root(tree: &HostTree, id: &UiId) -> Scene {
     if !tree.is_visible(id) {
         return Scene::new();

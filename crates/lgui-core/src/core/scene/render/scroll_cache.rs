@@ -82,6 +82,7 @@ pub(super) fn load_scroll_raster_command_snapshot(
     Some((snapshot.commands.clone(), snapshot.child_signature))
 }
 
+#[doc(hidden)]
 pub fn scroll_raster_command_snapshot_exists(
     id: &UiId,
     rect: UiRect,

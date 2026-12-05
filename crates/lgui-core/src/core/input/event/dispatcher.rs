@@ -1,5 +1,6 @@
 use super::*;
 
+#[doc(hidden)]
 pub struct UiEventDispatcher {
     state: UiInteractionState,
     pressed_hit: Option<HitResult>,

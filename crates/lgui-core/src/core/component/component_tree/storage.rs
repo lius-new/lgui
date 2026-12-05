@@ -50,6 +50,7 @@ pub(super) struct ComponentSlot {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[doc(hidden)]
 pub struct ComponentRuntimeMetrics {
     pub mounted: usize,
     pub unmounted: usize,
@@ -58,6 +59,7 @@ pub struct ComponentRuntimeMetrics {
 }
 
 #[derive(Default)]
+#[doc(hidden)]
 pub struct ComponentTree {
     pub(super) slots: RefCell<Vec<ComponentSlot>>,
     pub(super) free: RefCell<Vec<u32>>,

@@ -19,12 +19,14 @@ pub enum Align {
     Stretch,
 }
 
+#[doc(hidden)]
 pub fn apply_layout(tree: &mut HostTree, root: UiId) {
     layout_subtree(tree, root);
     finish_layout(tree);
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[doc(hidden)]
 pub struct LayoutCommitMetrics {
     pub visited_nodes: usize,
     pub laid_out_nodes: usize,
@@ -32,6 +34,7 @@ pub struct LayoutCommitMetrics {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[doc(hidden)]
 pub enum LayoutInvalidation {
     None,
     SelfOnly,
@@ -85,6 +88,7 @@ struct LayoutOutput {
 }
 
 #[derive(Default)]
+#[doc(hidden)]
 pub struct LayoutRuntime {
     inputs: HashMap<UiId, LayoutInput>,
     outputs: HashMap<UiId, LayoutOutput>,
@@ -380,6 +384,7 @@ fn subtree_ids(tree: &HostTree, root: &UiId) -> Vec<UiId> {
     ids
 }
 
+#[doc(hidden)]
 pub fn apply_layout_tree(tree: &mut HostTree) {
     let roots = tree
         .nodes()

@@ -1,6 +1,7 @@
 use std::{cell::RefCell, sync::Arc};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[doc(hidden)]
 pub struct StaticLayerMemoryCacheStats {
     pub entry_count: usize,
     pub bytes: usize,
@@ -12,12 +13,14 @@ pub struct StaticLayerMemoryCacheStats {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[doc(hidden)]
 pub struct StaticLayerMemoryCachePrefixStats {
     pub entry_count: usize,
     pub bytes: usize,
 }
 
 #[derive(Clone)]
+#[doc(hidden)]
 pub struct RenderCacheHandle {
     stats: Arc<dyn Fn() -> StaticLayerMemoryCacheStats + Send + Sync>,
     prefix_stats: Arc<dyn Fn(&str) -> StaticLayerMemoryCachePrefixStats + Send + Sync>,
@@ -59,6 +62,7 @@ pub(crate) fn install_render_cache(handle: RenderCacheHandle) -> RenderCacheGuar
     RenderCacheGuard { previous }
 }
 
+#[doc(hidden)]
 pub fn static_layer_cache_stats() -> StaticLayerMemoryCacheStats {
     RENDER_CACHE.with(|current| {
         current
@@ -70,6 +74,7 @@ pub fn static_layer_cache_stats() -> StaticLayerMemoryCacheStats {
     })
 }
 
+#[doc(hidden)]
 pub fn static_layer_cache_stats_for_prefix(prefix: &str) -> StaticLayerMemoryCachePrefixStats {
     RENDER_CACHE.with(|current| {
         current
@@ -81,6 +86,7 @@ pub fn static_layer_cache_stats_for_prefix(prefix: &str) -> StaticLayerMemoryCac
     })
 }
 
+#[doc(hidden)]
 pub fn static_layer_cache_entry_ids_for_prefix(prefix: &str) -> Vec<String> {
     RENDER_CACHE.with(|current| {
         current

@@ -3,6 +3,7 @@ use std::collections::HashSet;
 use super::{HostTree, UiEvent, UiId, UiRect};
 
 #[derive(Clone, Debug, Default)]
+#[doc(hidden)]
 pub struct DirtySet {
     ids: HashSet<UiId>,
     rects: Vec<UiRect>,
@@ -38,6 +39,7 @@ impl DirtySet {
 }
 
 #[derive(Default)]
+#[doc(hidden)]
 pub struct DirtyTracker {
     dirty: DirtySet,
 }

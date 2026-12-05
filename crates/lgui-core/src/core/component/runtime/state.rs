@@ -11,6 +11,7 @@ pub struct RuntimeOutput {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[doc(hidden)]
 pub struct PendingUpdateOutput {
     pub dirty_ids: Vec<UiId>,
     pub focus_changed: bool,
@@ -19,6 +20,7 @@ pub struct PendingUpdateOutput {
 }
 
 #[derive(Clone, Debug)]
+#[doc(hidden)]
 pub struct UiDefaultAction {
     pub event_target: UiId,
     pub action_target: UiId,

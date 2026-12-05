@@ -200,3 +200,13 @@ Feature ownership is explicit:
 The CI matrix checks portable no-default tests, standalone Winit,
 default tests, and all-feature tests. Architecture tests enforce directory ownership, dependency
 direction, real-module assembly, and the feature graph.
+
+## Supported And Unsupported Surface
+
+Items marked `#[doc(hidden)]` in `lgui-core` belong to the runtime's internals: the host and
+scene runtimes, the layout runtime and its dirty tracking, the component and hook stores, the
+animation and effect registries, scene compilation, and the render cache bookkeeping. They are
+public only because the backend crates and the facade need to name them. Applications must not
+depend on them; they may change or become crate-private in any release without a deprecation
+period. `lgui::backend` and the executor types in `core::task` are the supported way for a backend
+author to integrate; everything an application needs is reachable without the hidden items.

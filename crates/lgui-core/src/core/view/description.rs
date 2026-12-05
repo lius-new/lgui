@@ -88,6 +88,7 @@ impl NodeDescription {
     }
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[doc(hidden)]
 pub enum DescriptionError {
     MissingMount,
     DuplicateKey(Arc<str>),
@@ -96,6 +97,7 @@ pub enum DescriptionError {
     EmptyIdentifier,
 }
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[doc(hidden)]
 pub struct DescriptionUpdate {
     pub created: usize,
     pub updated: usize,
@@ -109,6 +111,7 @@ struct Record {
     parent: UiId,
     children: Vec<UiId>,
 }
+#[doc(hidden)]
 pub struct DescriptionTree {
     namespace: Arc<str>,
     mount: Arc<str>,

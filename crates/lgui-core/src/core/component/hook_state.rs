@@ -21,6 +21,7 @@ struct QueuedHookUpdate {
 }
 
 #[derive(Default)]
+#[doc(hidden)]
 pub struct HookStateStore {
     values: RefCell<HashMap<HookId, HookValue>>,
     seen: RefCell<HashSet<HookId>>,
@@ -115,6 +116,7 @@ impl HookStateStore {
 }
 
 #[derive(Default)]
+#[doc(hidden)]
 pub struct UiUpdateQueue {
     pending: Mutex<Vec<QueuedHookUpdate>>,
     focus_request: Mutex<Option<UiId>>,

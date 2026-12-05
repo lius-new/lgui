@@ -1,5 +1,6 @@
 use super::*;
 
+#[doc(hidden)]
 pub fn apply_events_to_animations(
     tree: &HostTree,
     animations: &mut AnimationRegistry,

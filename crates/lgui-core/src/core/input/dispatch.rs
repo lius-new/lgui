@@ -63,6 +63,7 @@ pub fn dispatch_runtime_output(
     combined
 }
 
+#[doc(hidden)]
 pub fn dispatch_hit_handlers(
     hit: &HitResult,
     application: &ApplicationContext,

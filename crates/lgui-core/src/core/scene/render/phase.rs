@@ -1,5 +1,6 @@
 use super::primitive::{RenderPhase, ScenePrimitive};
 
+#[doc(hidden)]
 pub fn commands_for_phase(
     commands: &[ScenePrimitive],
     phase: RenderPhase,

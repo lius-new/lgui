@@ -1,6 +1,7 @@
 use crate::core::UiRect;
 
 #[derive(Clone, Copy, Debug)]
+#[doc(hidden)]
 pub struct DirtyStrategy {
     pub max_rects: usize,
     pub full_area_ratio: f32,
@@ -18,6 +19,7 @@ impl Default for DirtyStrategy {
 }
 
 #[derive(Clone, Debug)]
+#[doc(hidden)]
 pub struct DirtyRegionSet {
     viewport: UiRect,
     rects: Vec<UiRect>,

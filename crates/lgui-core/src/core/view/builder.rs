@@ -12,6 +12,7 @@ pub trait RootComponent {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[doc(hidden)]
 pub struct HostProjectionMetrics {
     pub visited_nodes: usize,
     pub reused_component_roots: usize,

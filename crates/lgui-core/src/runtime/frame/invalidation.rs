@@ -1,6 +1,7 @@
 use crate::core::{UiId, UiRect};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[doc(hidden)]
 pub enum InvalidationRequest {
     All,
     Rect(UiRect),
@@ -10,6 +11,7 @@ pub enum InvalidationRequest {
 }
 
 #[derive(Clone, Debug, Default)]
+#[doc(hidden)]
 pub struct InvalidationSet {
     requests: Vec<InvalidationRequest>,
 }

@@ -1,6 +1,7 @@
 use std::fmt;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[doc(hidden)]
 pub struct ComponentId {
     pub(super) index: u32,
     pub(super) generation: u32,
@@ -23,6 +24,7 @@ impl fmt::Display for ComponentId {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[doc(hidden)]
 pub enum HookSlotKind {
     Stable,
     State,
@@ -33,6 +35,7 @@ pub enum HookSlotKind {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[doc(hidden)]
 pub struct HookId {
     component: ComponentId,
     index: u32,

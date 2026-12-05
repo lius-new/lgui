@@ -1,6 +1,7 @@
 use super::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[doc(hidden)]
 pub struct HostNodeId {
     pub(super) index: u32,
     pub(super) generation: u32,
@@ -13,6 +14,7 @@ impl fmt::Display for HostNodeId {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[doc(hidden)]
 pub enum HostUpdateKind {
     Layout,
     Paint,
@@ -20,6 +22,7 @@ pub enum HostUpdateKind {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[doc(hidden)]
 pub enum HostMutation {
     InsertNode {
         id: HostNodeId,
@@ -46,6 +49,7 @@ pub enum HostMutation {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[doc(hidden)]
 pub enum SceneMutation {
     Insert(HostNodeId),
     Update(HostNodeId),
@@ -54,6 +58,7 @@ pub enum SceneMutation {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[doc(hidden)]
 pub struct HostCommitMetrics {
     pub host_nodes: usize,
     pub scene_nodes: usize,
@@ -77,6 +82,7 @@ pub struct HostCommitTimings {
 }
 
 #[derive(Clone, Debug)]
+#[doc(hidden)]
 pub struct HostCommit {
     pub mutations: Vec<HostMutation>,
     pub scene_mutations: Vec<SceneMutation>,
@@ -90,6 +96,7 @@ pub struct HostCommit {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[doc(hidden)]
 pub enum DamageReason {
     FirstCommit,
     Explicit,
@@ -103,6 +110,7 @@ pub enum DamageReason {
 }
 
 #[derive(Clone, Debug)]
+#[doc(hidden)]
 pub struct DamageDetail {
     pub reason: DamageReason,
     pub node_id: Option<UiId>,
@@ -112,6 +120,7 @@ pub struct DamageDetail {
 }
 
 #[derive(Clone, Debug)]
+#[doc(hidden)]
 pub struct DamageReport {
     pub dirty: DirtyRegionSet,
     pub reasons: Vec<DamageReason>,
@@ -143,6 +152,7 @@ pub(super) struct SceneNode {
 }
 
 #[derive(Default)]
+#[doc(hidden)]
 pub struct HostRuntime {
     pub(super) slots: Vec<HostSlot>,
     pub(super) free: Vec<u32>,

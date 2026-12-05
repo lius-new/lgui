@@ -168,6 +168,7 @@ impl Hash for StaticLayerSpec {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[doc(hidden)]
 pub struct StaticLayerCacheSignature {
     source: StaticLayerSource,
     cache_policy: RasterCachePolicy,

@@ -151,6 +151,7 @@ struct ComponentStateEntry {
 }
 
 #[derive(Default)]
+#[doc(hidden)]
 pub struct ComponentStateStore {
     states: RefCell<HashMap<UiId, ComponentStateEntry>>,
     seen: RefCell<HashSet<UiId>>,
