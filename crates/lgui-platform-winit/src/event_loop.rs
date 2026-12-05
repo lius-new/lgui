@@ -184,6 +184,51 @@ impl ApplicationHandler<WinitUserEvent> for WinitHost {
 
 /// Builds the native window attributes for `options`. Also returns whether the window uses an
 /// outer resize frame and whether its initial mode must be applied after creation.
+/// How to create the native window of one `WindowOptions`.
+struct NativeWindowSetup<'a> {
+    attributes: WindowAttributes,
+    owner: Option<&'a Window>,
+    cursor_position: Option<PhysicalPosition<i32>>,
+    outer_resize_frame: bool,
+    defer_initial_mode: bool,
+}
+
+/// Creates and positions the native window; fullscreen and maximize wait until it exists.
+fn open_native_window(
+    event_loop: &ActiveEventLoop,
+    options: &WindowOptions,
+    setup: NativeWindowSetup<'_>,
+) -> Result<Arc<Window>, WinitApplicationError> {
+    #[cfg_attr(not(target_os = "windows"), allow(unused_mut))]
+    let mut attributes = setup.attributes;
+    #[cfg(target_os = "windows")]
+    if let Some(owner) = setup.owner {
+        if let Ok(owned) = super::winit_windows::with_owner(attributes.clone(), owner) {
+            attributes = owned;
+        }
+    }
+    let native = event_loop
+        .create_window(attributes)
+        .map_err(|error| WinitApplicationError(format!("create window: {error}")))?;
+    #[cfg(target_os = "windows")]
+    if setup.outer_resize_frame {
+        super::winit_windows::install_outer_resize_frame(
+            &native,
+            options.minimum_size.is_some(),
+            options.maximum_size.is_some(),
+        );
+    }
+    position_window(&native, options, setup.owner, setup.cursor_position);
+    if setup.defer_initial_mode {
+        match options.mode {
+            WindowMode::Fullscreen => native.set_fullscreen(Some(Fullscreen::Borderless(None))),
+            WindowMode::Maximized => native.set_maximized(true),
+            WindowMode::Windowed => {}
+        }
+    }
+    Ok(Arc::new(native))
+}
+
 fn window_attributes(options: &WindowOptions, scale: UiScale) -> (WindowAttributes, bool, bool) {
     let physical = scale.physical_size(options.size);
     let mut attributes = WindowAttributes::default()
@@ -251,6 +296,47 @@ fn window_attributes(options: &WindowOptions, scale: UiScale) -> (WindowAttribut
 }
 
 impl WinitHost {
+    /// The native window of the owner named by `options`, when it is open.
+    fn owner_native_window(&self, options: &WindowOptions) -> Option<Arc<Window>> {
+        options
+            .owner
+            .as_ref()
+            .and_then(|owner| self.ids.get(owner))
+            .and_then(|native| self.windows.get(native))
+            .map(|owner| Arc::clone(&owner.window))
+    }
+
+    /// The owner's screen cursor position, or any window's when the owner has none.
+    fn owner_cursor_position(&self, options: &WindowOptions) -> Option<PhysicalPosition<i32>> {
+        options
+            .owner
+            .as_ref()
+            .and_then(|owner| self.ids.get(owner))
+            .and_then(|native| self.windows.get(native))
+            .and_then(WinitWindow::screen_cursor_position)
+            .or_else(|| {
+                self.windows
+                    .values()
+                    .find_map(WinitWindow::screen_cursor_position)
+            })
+    }
+
+    /// A session wired to the task spawner and to wake window `id` from other threads.
+    fn new_session(&self, id: &WindowId) -> UiSession {
+        let mut session = UiSession::new();
+        if let Some(executor) = lgui_core::backend::task_spawner(&self.context) {
+            session.set_task_spawner(executor);
+        }
+        session.set_wake(Arc::new({
+            let proxy = self.proxy.clone();
+            let id = id.clone();
+            move || {
+                let _ = proxy.send_event(WinitUserEvent::Wake(id.clone()));
+            }
+        }));
+        session
+    }
+
     fn create_window(
         &mut self,
         event_loop: &ActiveEventLoop,
@@ -267,52 +353,22 @@ impl WinitHost {
         }
 
         let scale = initial_scale(event_loop, &options);
-        let (mut attributes, outer_resize_frame, defer_initial_mode) =
+        let (attributes, outer_resize_frame, defer_initial_mode) =
             window_attributes(&options, scale);
 
-        let owner_window = options
-            .owner
-            .as_ref()
-            .and_then(|owner| self.ids.get(owner))
-            .and_then(|native| self.windows.get(native))
-            .map(|owner| Arc::clone(&owner.window));
-        let cursor_position = options
-            .owner
-            .as_ref()
-            .and_then(|owner| self.ids.get(owner))
-            .and_then(|native| self.windows.get(native))
-            .and_then(WinitWindow::screen_cursor_position)
-            .or_else(|| {
-                self.windows
-                    .values()
-                    .find_map(WinitWindow::screen_cursor_position)
-            });
-        #[cfg(target_os = "windows")]
-        if let Some(owner) = owner_window.as_deref() {
-            if let Ok(owned) = super::winit_windows::with_owner(attributes.clone(), owner) {
-                attributes = owned;
-            }
-        }
-        let native = event_loop
-            .create_window(attributes)
-            .map_err(|error| WinitApplicationError(format!("create window: {error}")))?;
-        #[cfg(target_os = "windows")]
-        if outer_resize_frame {
-            super::winit_windows::install_outer_resize_frame(
-                &native,
-                options.minimum_size.is_some(),
-                options.maximum_size.is_some(),
-            );
-        }
-        position_window(&native, &options, owner_window.as_deref(), cursor_position);
-        if defer_initial_mode {
-            match options.mode {
-                WindowMode::Fullscreen => native.set_fullscreen(Some(Fullscreen::Borderless(None))),
-                WindowMode::Maximized => native.set_maximized(true),
-                WindowMode::Windowed => {}
-            }
-        }
-        let window = Arc::new(native);
+        let owner_window = self.owner_native_window(&options);
+        let cursor_position = self.owner_cursor_position(&options);
+        let window = open_native_window(
+            event_loop,
+            &options,
+            NativeWindowSetup {
+                attributes,
+                owner: owner_window.as_deref(),
+                cursor_position,
+                outer_resize_frame,
+                defer_initial_mode,
+            },
+        )?;
         #[cfg(feature = "accessibility")]
         let accessibility = super::winit_accessibility::AccessibilityState::new(
             event_loop,
@@ -335,19 +391,9 @@ impl WinitHost {
             renderer_budget,
         )?;
         renderer.set_cache_hooks(self.context.memory().cache_hooks());
-        let mut session = UiSession::new();
-        if let Some(executor) = lgui_core::backend::task_spawner(&self.context) {
-            session.set_task_spawner(executor);
-        }
         let id = options.id.clone();
         let memory_instance = self.context.memory().next_instance_id();
-        session.set_wake(Arc::new({
-            let proxy = self.proxy.clone();
-            let id = id.clone();
-            move || {
-                let _ = proxy.send_event(WinitUserEvent::Wake(id.clone()));
-            }
-        }));
+        let session = self.new_session(&id);
         let visible = options.visible;
         let owner_suppressed = options.owner.as_ref().is_some_and(|owner| {
             self.ids

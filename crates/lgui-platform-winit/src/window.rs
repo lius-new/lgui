@@ -905,6 +905,54 @@ impl WinitWindow {
         }
     }
 
+    /// A reactive update can change the cursor even when the pointer and pixels are still, and
+    /// the maximize button hit area follows the freshly laid out tree.
+    fn sync_cursor_and_maximize_button(&mut self) {
+        if let Some(point) = self.cursor {
+            self.sync_cursor(point);
+        }
+        #[cfg(target_os = "windows")]
+        super::winit_windows::set_maximize_button(
+            &self.window,
+            self.session
+                .tree()
+                .window_maximize_button_rect()
+                .map(|rect| self.scale.physical_rect(rect)),
+        );
+    }
+
+    fn draw_frame(
+        &mut self,
+        scene: &lgui_core::core::Scene,
+        frame: &FrameInfo<'_>,
+        damage: &[PhysicalRect],
+    ) -> Result<WinitFrameTimings, WinitRenderError> {
+        #[cfg(feature = "images")]
+        {
+            let resources = self
+                .context
+                .try_resource::<lgui_assets::RenderResources>()
+                .map(|resources| (*resources).clone())
+                .unwrap_or_default();
+            lgui_assets::backend::with_render_resources(&self.context, resources, || {
+                self.renderer.draw_and_present(scene, frame, damage)
+            })
+        }
+        #[cfg(not(feature = "images"))]
+        self.renderer.draw_and_present(scene, frame, damage)
+    }
+
+    /// A successful frame resets the fallback attempt counter and clears transient failures.
+    fn mark_frame_healthy(&mut self) {
+        self.recovery = match self.recovery {
+            RendererRecoveryState::Fallback { reason, .. } => RendererRecoveryState::Fallback {
+                reason,
+                attempts: 0,
+            },
+            _ => RendererRecoveryState::Healthy,
+        };
+    }
+
     pub(super) fn render(&mut self) {
         if !self.visible
             || self.owner_suppressed
@@ -928,18 +976,7 @@ impl WinitWindow {
         #[cfg(feature = "diagnostics")]
         let frame_started = Instant::now();
         let commit = self.session.render_view(&self.view, viewport, self.scale);
-        // A reactive update can change the cursor even when the pointer and pixels are still.
-        if let Some(point) = self.cursor {
-            self.sync_cursor(point);
-        }
-        #[cfg(target_os = "windows")]
-        super::winit_windows::set_maximize_button(
-            &self.window,
-            self.session
-                .tree()
-                .window_maximize_button_rect()
-                .map(|rect| self.scale.physical_rect(rect)),
-        );
+        self.sync_cursor_and_maximize_button();
         #[cfg(feature = "diagnostics")]
         let frame_build_ms = frame_started.elapsed().as_secs_f32() * 1_000.0;
         #[cfg(feature = "accessibility")]
@@ -973,20 +1010,9 @@ impl WinitWindow {
             self.full_redraw || commit.damage.dirty.is_full(),
         )
         .with_text_rendering(self.options.text_rendering);
-        #[cfg(feature = "images")]
-        let resources = self
-            .context
-            .try_resource::<lgui_assets::RenderResources>()
-            .map(|resources| (*resources).clone())
-            .unwrap_or_default();
         #[cfg(feature = "diagnostics")]
         let draw_started = Instant::now();
-        #[cfg(feature = "images")]
-        let result = lgui_assets::backend::with_render_resources(&self.context, resources, || {
-            self.renderer.draw_and_present(&scene, &frame, &damage)
-        });
-        #[cfg(not(feature = "images"))]
-        let result = self.renderer.draw_and_present(&scene, &frame, &damage);
+        let result = self.draw_frame(&scene, &frame, &damage);
         #[cfg(feature = "diagnostics")]
         let draw_present_ms = draw_started.elapsed().as_secs_f32() * 1_000.0;
         let frame_timings = match result {
@@ -998,13 +1024,7 @@ impl WinitWindow {
         };
         #[cfg(not(feature = "diagnostics"))]
         let _ = frame_timings;
-        self.recovery = match self.recovery {
-            RendererRecoveryState::Fallback { reason, .. } => RendererRecoveryState::Fallback {
-                reason,
-                attempts: 0,
-            },
-            _ => RendererRecoveryState::Healthy,
-        };
+        self.mark_frame_healthy();
         #[cfg(feature = "diagnostics")]
         self.record_frame_diagnostics(FrameTrace {
             started: frame_started,

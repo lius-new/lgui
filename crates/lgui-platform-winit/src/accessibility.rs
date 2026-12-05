@@ -8,7 +8,8 @@ use winit::{
 };
 
 use lgui_core::core::{
-    SemanticAction, SemanticInput, SemanticNode, SemanticRole, SemanticUpdate, UiId, UiScale,
+    SemanticAction, SemanticInput, SemanticNode, SemanticRole, SemanticUpdate, Semantics, UiId,
+    UiScale,
 };
 
 use crate::WinitUserEvent;
@@ -116,104 +117,24 @@ impl SemanticIds {
     fn access_node(&mut self, semantic: &SemanticNode, scale: UiScale) -> Node {
         let value = &semantic.semantics;
         let mut node = Node::new(role(value.role));
-        if let Some(name) = &value.name {
-            node.set_label(name.clone());
-        }
-        if let Some(description) = &value.description {
-            node.set_description(description.clone());
-        }
-        if let Some(text) = &value.value {
-            node.set_value(text.clone());
-        }
-        if let Some(numeric) = value.numeric_value {
-            node.set_numeric_value(numeric);
-        }
-        if let Some(minimum) = value.numeric_min {
-            node.set_min_numeric_value(minimum);
-        }
-        if let Some(maximum) = value.numeric_max {
-            node.set_max_numeric_value(maximum);
-        }
-        if let Some(step) = value.numeric_step {
-            node.set_numeric_value_step(step);
-        }
-        if value.state.disabled {
-            node.set_disabled();
-        }
-        if value.state.selected {
-            node.set_selected(true);
-        }
-        if value.state.read_only {
-            node.set_read_only();
-        }
-        if value.state.required {
-            node.set_required();
-        }
-        if value.state.busy {
-            node.set_busy();
-        }
-        if value.state.hidden {
-            node.set_hidden();
-        }
-        if let Some(checked) = value.state.checked {
-            node.set_toggled(if checked {
-                Toggled::True
-            } else {
-                Toggled::False
-            });
-        }
-        if let Some(expanded) = value.state.expanded {
-            node.set_expanded(expanded);
-        }
+        describe_value(&mut node, value);
+        describe_state(&mut node, value);
         for action in &value.actions {
             node.add_action(access_action(*action));
         }
-        node.set_children(
-            semantic
-                .children
-                .iter()
-                .map(|id| self.id_for(id))
-                .collect::<Vec<_>>(),
-        );
-        if !value.relationships.labelled_by.is_empty() {
-            node.set_labelled_by(
-                value
-                    .relationships
-                    .labelled_by
-                    .iter()
-                    .map(|id| self.id_for(id))
-                    .collect::<Vec<_>>(),
-            );
+        node.set_children(self.ids(&semantic.children));
+        let relationships = &value.relationships;
+        if !relationships.labelled_by.is_empty() {
+            node.set_labelled_by(self.ids(&relationships.labelled_by));
         }
-        if !value.relationships.described_by.is_empty() {
-            node.set_described_by(
-                value
-                    .relationships
-                    .described_by
-                    .iter()
-                    .map(|id| self.id_for(id))
-                    .collect::<Vec<_>>(),
-            );
+        if !relationships.described_by.is_empty() {
+            node.set_described_by(self.ids(&relationships.described_by));
         }
-        if !value.relationships.controls.is_empty() {
-            node.set_controls(
-                value
-                    .relationships
-                    .controls
-                    .iter()
-                    .map(|id| self.id_for(id))
-                    .collect::<Vec<_>>(),
-            );
+        if !relationships.controls.is_empty() {
+            node.set_controls(self.ids(&relationships.controls));
         }
-        if !value.relationships.owns.is_empty() {
-            node.set_owns(
-                value
-                    .relationships
-                    .owns
-                    .iter()
-                    .map(|id| self.id_for(id))
-                    .collect::<Vec<_>>(),
-            );
+        if !relationships.owns.is_empty() {
+            node.set_owns(self.ids(&relationships.owns));
         }
         let bounds = scale.physical_rect_outward(semantic.bounds);
         node.set_bounds(Rect {
@@ -223,6 +144,67 @@ impl SemanticIds {
             y1: bounds.bottom as f64,
         });
         node
+    }
+
+    fn ids<'a>(&mut self, ids: impl IntoIterator<Item = &'a UiId>) -> Vec<NodeId> {
+        ids.into_iter().map(|id| self.id_for(id)).collect()
+    }
+}
+
+/// Label, description, text value and numeric range.
+fn describe_value(node: &mut Node, value: &Semantics) {
+    if let Some(name) = &value.name {
+        node.set_label(name.clone());
+    }
+    if let Some(description) = &value.description {
+        node.set_description(description.clone());
+    }
+    if let Some(text) = &value.value {
+        node.set_value(text.clone());
+    }
+    if let Some(numeric) = value.numeric_value {
+        node.set_numeric_value(numeric);
+    }
+    if let Some(minimum) = value.numeric_min {
+        node.set_min_numeric_value(minimum);
+    }
+    if let Some(maximum) = value.numeric_max {
+        node.set_max_numeric_value(maximum);
+    }
+    if let Some(step) = value.numeric_step {
+        node.set_numeric_value_step(step);
+    }
+}
+
+/// Disabled, selected, read-only, required, busy, hidden, checked and expanded flags.
+fn describe_state(node: &mut Node, value: &Semantics) {
+    if value.state.disabled {
+        node.set_disabled();
+    }
+    if value.state.selected {
+        node.set_selected(true);
+    }
+    if value.state.read_only {
+        node.set_read_only();
+    }
+    if value.state.required {
+        node.set_required();
+    }
+    if value.state.busy {
+        node.set_busy();
+    }
+    if value.state.hidden {
+        node.set_hidden();
+    }
+    if let Some(checked) = value.state.checked {
+        node.set_toggled(if checked {
+            Toggled::True
+        } else {
+            Toggled::False
+        });
+    }
+    if let Some(expanded) = value.state.expanded {
+        node.set_expanded(expanded);
     }
 }
 

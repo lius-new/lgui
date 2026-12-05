@@ -50,6 +50,127 @@ pub(crate) struct WinitVulkanRenderer {
     _window: Arc<Window>,
 }
 
+fn create_instance(
+    entry: &ash::Entry,
+    required_extensions: &[*const std::os::raw::c_char],
+) -> Result<ash::Instance, String> {
+    let application_name = CString::new("lgui").unwrap();
+    let application_info = vk::ApplicationInfo::default()
+        .application_name(&application_name)
+        .application_version(1)
+        .engine_name(&application_name)
+        .engine_version(1)
+        .api_version(VULKAN_API_VERSION);
+    let instance_info = vk::InstanceCreateInfo::default()
+        .application_info(&application_info)
+        .enabled_extension_names(required_extensions);
+    unsafe { entry.create_instance(&instance_info, None) }
+        .map_err(|error| format!("create Vulkan instance: {error:?}"))
+}
+
+/// Creates the window surface, destroying `instance` when that fails.
+fn create_surface(
+    entry: &ash::Entry,
+    instance: &ash::Instance,
+    display: raw_window_handle::RawDisplayHandle,
+    window: raw_window_handle::RawWindowHandle,
+) -> Result<vk::SurfaceKHR, String> {
+    unsafe { ash_window::create_surface(entry, instance, display, window, None) }.map_err(|error| {
+        unsafe { instance.destroy_instance(None) };
+        format!("create Vulkan window surface: {error:?}")
+    })
+}
+
+/// Creates the logical device and its acquire fence, releasing the surface and instance on failure.
+fn create_device_and_fence(
+    instance: &ash::Instance,
+    surface_loader: &ash::khr::surface::Instance,
+    surface: vk::SurfaceKHR,
+    physical_device: vk::PhysicalDevice,
+    queue_family: u32,
+) -> Result<(ash::Device, vk::Fence), String> {
+    let queue_priority = [1.0_f32];
+    let queue_info = [vk::DeviceQueueCreateInfo::default()
+        .queue_family_index(queue_family)
+        .queue_priorities(&queue_priority)];
+    let device_extensions = [ash::khr::swapchain::NAME.as_ptr()];
+    let device_info = vk::DeviceCreateInfo::default()
+        .queue_create_infos(&queue_info)
+        .enabled_extension_names(&device_extensions);
+    let device = match unsafe { instance.create_device(physical_device, &device_info, None) } {
+        Ok(device) => device,
+        Err(error) => {
+            unsafe {
+                surface_loader.destroy_surface(surface, None);
+                instance.destroy_instance(None);
+            }
+            return Err(format!("create Vulkan device: {error:?}"));
+        }
+    };
+    match unsafe { device.create_fence(&vk::FenceCreateInfo::default(), None) } {
+        Ok(fence) => Ok((device, fence)),
+        Err(error) => {
+            unsafe {
+                device.destroy_device(None);
+                surface_loader.destroy_surface(surface, None);
+                instance.destroy_instance(None);
+            }
+            Err(format!("create Vulkan acquire fence: {error:?}"))
+        }
+    }
+}
+
+/// Wraps the Vulkan handles in a Skia GPU context, or `None` when Skia rejects them.
+fn make_skia_context(
+    entry: &ash::Entry,
+    instance: &ash::Instance,
+    physical_device: vk::PhysicalDevice,
+    device: &ash::Device,
+    (queue, queue_family): (vk::Queue, u32),
+    required_extensions: &[*const std::os::raw::c_char],
+) -> Option<gpu::DirectContext> {
+    let get_proc = |request: gpu::vk::GetProcOf| -> *const c_void {
+        let function = unsafe {
+            match request {
+                gpu::vk::GetProcOf::Instance(handle, name) => {
+                    entry.get_instance_proc_addr(vk::Instance::from_raw(handle as _), name)
+                }
+                gpu::vk::GetProcOf::Device(handle, name) => {
+                    instance.get_device_proc_addr(vk::Device::from_raw(handle as _), name)
+                }
+            }
+        };
+        function.map_or(ptr::null(), |function| {
+            function as *const () as *const c_void
+        })
+    };
+    let instance_extension_names = required_extensions
+        .iter()
+        .map(|name| {
+            unsafe { CStr::from_ptr(*name) }
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect::<Vec<_>>();
+    let instance_extension_refs = instance_extension_names
+        .iter()
+        .map(String::as_str)
+        .collect::<Vec<_>>();
+    let backend = unsafe {
+        gpu::vk::BackendContext::new_builder(
+            instance.handle().as_raw() as _,
+            physical_device.as_raw() as _,
+            device.handle().as_raw() as _,
+            (queue.as_raw() as _, queue_family as usize),
+            &get_proc,
+            Some(gpu::vk::Version::new(1, 1, 0)),
+        )
+        .with_extensions(&instance_extension_refs, &["VK_KHR_swapchain"])
+        .build()
+    };
+    direct_contexts::make_vulkan(&backend, None)
+}
+
 impl WinitVulkanRenderer {
     pub(crate) fn new(
         window: Arc<Window>,
@@ -69,34 +190,14 @@ impl WinitVulkanRenderer {
         let required_extensions =
             ash_window::enumerate_required_extensions(display_handle.as_raw())
                 .map_err(|error| format!("enumerate Vulkan surface extensions: {error:?}"))?;
-        let application_name = CString::new("lgui").unwrap();
-        let application_info = vk::ApplicationInfo::default()
-            .application_name(&application_name)
-            .application_version(1)
-            .engine_name(&application_name)
-            .engine_version(1)
-            .api_version(VULKAN_API_VERSION);
-        let instance_info = vk::InstanceCreateInfo::default()
-            .application_info(&application_info)
-            .enabled_extension_names(required_extensions);
-        let instance = unsafe { entry.create_instance(&instance_info, None) }
-            .map_err(|error| format!("create Vulkan instance: {error:?}"))?;
+        let instance = create_instance(&entry, required_extensions)?;
         let surface_loader = ash::khr::surface::Instance::new(&entry, &instance);
-        let surface = match unsafe {
-            ash_window::create_surface(
-                &entry,
-                &instance,
-                display_handle.as_raw(),
-                window_handle.as_raw(),
-                None,
-            )
-        } {
-            Ok(surface) => surface,
-            Err(error) => {
-                unsafe { instance.destroy_instance(None) };
-                return Err(format!("create Vulkan window surface: {error:?}"));
-            }
-        };
+        let surface = create_surface(
+            &entry,
+            &instance,
+            display_handle.as_raw(),
+            window_handle.as_raw(),
+        )?;
 
         let selected = select_physical_device(&instance, &surface_loader, surface);
         let (physical_device, queue_family, adapter_name) = match selected {
@@ -109,79 +210,24 @@ impl WinitVulkanRenderer {
                 return Err(error);
             }
         };
-        let queue_priority = [1.0_f32];
-        let queue_info = [vk::DeviceQueueCreateInfo::default()
-            .queue_family_index(queue_family)
-            .queue_priorities(&queue_priority)];
-        let device_extensions = [ash::khr::swapchain::NAME.as_ptr()];
-        let device_info = vk::DeviceCreateInfo::default()
-            .queue_create_infos(&queue_info)
-            .enabled_extension_names(&device_extensions);
-        let device = match unsafe { instance.create_device(physical_device, &device_info, None) } {
-            Ok(device) => device,
-            Err(error) => {
-                unsafe {
-                    surface_loader.destroy_surface(surface, None);
-                    instance.destroy_instance(None);
-                }
-                return Err(format!("create Vulkan device: {error:?}"));
-            }
-        };
+        let (device, acquire_fence) = create_device_and_fence(
+            &instance,
+            &surface_loader,
+            surface,
+            physical_device,
+            queue_family,
+        )?;
         let queue = unsafe { device.get_device_queue(queue_family, 0) };
         let swapchain_loader = ash::khr::swapchain::Device::new(&instance, &device);
-        let acquire_fence =
-            match unsafe { device.create_fence(&vk::FenceCreateInfo::default(), None) } {
-                Ok(fence) => fence,
-                Err(error) => {
-                    unsafe {
-                        device.destroy_device(None);
-                        surface_loader.destroy_surface(surface, None);
-                        instance.destroy_instance(None);
-                    }
-                    return Err(format!("create Vulkan acquire fence: {error:?}"));
-                }
-            };
 
-        let get_proc = |request: gpu::vk::GetProcOf| -> *const c_void {
-            let function = unsafe {
-                match request {
-                    gpu::vk::GetProcOf::Instance(handle, name) => {
-                        entry.get_instance_proc_addr(vk::Instance::from_raw(handle as _), name)
-                    }
-                    gpu::vk::GetProcOf::Device(handle, name) => {
-                        instance.get_device_proc_addr(vk::Device::from_raw(handle as _), name)
-                    }
-                }
-            };
-            function.map_or(ptr::null(), |function| {
-                function as *const () as *const c_void
-            })
-        };
-        let instance_extension_names = required_extensions
-            .iter()
-            .map(|name| {
-                unsafe { CStr::from_ptr(*name) }
-                    .to_string_lossy()
-                    .into_owned()
-            })
-            .collect::<Vec<_>>();
-        let instance_extension_refs = instance_extension_names
-            .iter()
-            .map(String::as_str)
-            .collect::<Vec<_>>();
-        let backend = unsafe {
-            gpu::vk::BackendContext::new_builder(
-                instance.handle().as_raw() as _,
-                physical_device.as_raw() as _,
-                device.handle().as_raw() as _,
-                (queue.as_raw() as _, queue_family as usize),
-                &get_proc,
-                Some(gpu::vk::Version::new(1, 1, 0)),
-            )
-            .with_extensions(&instance_extension_refs, &["VK_KHR_swapchain"])
-            .build()
-        };
-        let mut skia_context = match direct_contexts::make_vulkan(&backend, None) {
+        let mut skia_context = match make_skia_context(
+            &entry,
+            &instance,
+            physical_device,
+            &device,
+            (queue, queue_family),
+            required_extensions,
+        ) {
             Some(context) => context,
             None => {
                 unsafe {
@@ -193,7 +239,6 @@ impl WinitVulkanRenderer {
                 return Err("Skia could not create a Vulkan DirectContext".to_owned());
             }
         };
-        drop(backend);
         skia_context.set_resource_cache_limit(gpu_cache_budget(cache_budget));
 
         let mut renderer = Self {

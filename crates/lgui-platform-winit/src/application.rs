@@ -31,6 +31,48 @@ impl WinitApplication {
     }
 }
 
+/// The handle applications use to run tasks on, and request frames from, the event loop.
+fn application_handle(proxy: &EventLoopProxy<WinitUserEvent>) -> ApplicationHandle {
+    ApplicationHandle::new(
+        {
+            let proxy = proxy.clone();
+            move |task| {
+                let _ = proxy.send_event(WinitUserEvent::Task(task));
+            }
+        },
+        {
+            let proxy = proxy.clone();
+            move || {
+                let _ = proxy.send_event(WinitUserEvent::RequestAllFrames);
+            }
+        },
+    )
+}
+
+/// Provides the asynchronous image cache unless the application already supplied one.
+#[cfg(feature = "images")]
+fn install_image_cache(context: &ApplicationContext, application_handle: &ApplicationHandle) {
+    if context
+        .try_resource::<lgui_assets::ImageCacheHandle>()
+        .is_some()
+    {
+        return;
+    }
+    let loader = context
+        .try_resource::<lgui_assets::RemoteImageLoaderHandle>()
+        .map(|loader| (*loader).clone())
+        .unwrap_or_else(lgui_assets::http_image_loader);
+    let image_wake = application_handle.clone();
+    let budget = context.memory().options().budget.cache_bytes;
+    let cache = lgui_assets::backend::async_image_cache(
+        loader,
+        move || image_wake.request_frame(),
+        budget,
+        context.memory().clone(),
+    );
+    context.resources().provide(cache);
+}
+
 impl ApplicationBackend for WinitApplication {
     type Error = WinitApplicationError;
 
@@ -69,40 +111,10 @@ impl ApplicationBackend for WinitApplication {
                 let _ = proxy.send_event(WinitUserEvent::Window(command));
             }
         });
-        let application_handle = ApplicationHandle::new(
-            {
-                let proxy = proxy.clone();
-                move |task| {
-                    let _ = proxy.send_event(WinitUserEvent::Task(task));
-                }
-            },
-            {
-                let proxy = proxy.clone();
-                move || {
-                    let _ = proxy.send_event(WinitUserEvent::RequestAllFrames);
-                }
-            },
-        );
+        let application_handle = application_handle(&proxy);
         context.resources().provide(application_handle.clone());
         #[cfg(feature = "images")]
-        if context
-            .try_resource::<lgui_assets::ImageCacheHandle>()
-            .is_none()
-        {
-            let loader = context
-                .try_resource::<lgui_assets::RemoteImageLoaderHandle>()
-                .map(|loader| (*loader).clone())
-                .unwrap_or_else(lgui_assets::http_image_loader);
-            let image_wake = application_handle.clone();
-            let budget = context.memory().options().budget.cache_bytes;
-            let cache = lgui_assets::backend::async_image_cache(
-                loader,
-                move || image_wake.request_frame(),
-                budget,
-                context.memory().clone(),
-            );
-            context.resources().provide(cache);
-        }
+        install_image_cache(&context, &application_handle);
         #[cfg(feature = "store")]
         context.stores().set_wake({
             let proxy = proxy.clone();

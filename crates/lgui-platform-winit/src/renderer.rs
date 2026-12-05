@@ -460,6 +460,26 @@ pub(super) fn create_renderer(
             preference.as_str()
         )));
     }
+    software_renderer(
+        preference,
+        soft_context,
+        window,
+        transparent,
+        cache_budget,
+        fallback_reason,
+    )
+}
+
+/// The software rasterizer, the last driver tried and the one every other driver falls back to.
+#[cfg(feature = "renderer-skia")]
+fn software_renderer(
+    preference: GraphicsPreference,
+    soft_context: &SoftContext<OwnedDisplayHandle>,
+    window: Arc<Window>,
+    transparent: bool,
+    cache_budget: usize,
+    fallback_reason: Option<&'static str>,
+) -> Result<WinitSkiaRenderer, WinitApplicationError> {
     let surface = SoftSurface::new(soft_context, window)
         .map_err(|error| WinitApplicationError(format!("create software surface: {error}")))?;
     Ok(WinitSkiaRenderer::Software {
@@ -494,6 +514,32 @@ pub(super) fn create_renderer(
 fn strip_presenting() -> bool {
     static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ENABLED.get_or_init(|| std::env::var_os("LGUI_STRIP_PRESENT").is_none_or(|value| value != "0"))
+}
+
+/// The rects softbuffer must present: the whole viewport after a full-frame paint.
+#[cfg(feature = "renderer-skia")]
+fn softbuffer_damage(
+    renderer: &SkiaSoftwareSurface,
+    frame: &FrameInfo<'_>,
+    damage: &[PhysicalRect],
+) -> Vec<softbuffer::Rect> {
+    let full_damage = [frame.viewport()];
+    let effective_damage = if renderer.painted_full_frame() {
+        &full_damage[..]
+    } else {
+        damage
+    };
+    effective_damage
+        .iter()
+        .filter_map(|rect| {
+            Some(softbuffer::Rect {
+                x: rect.left.max(0) as u32,
+                y: rect.top.max(0) as u32,
+                width: NonZeroU32::new(rect.width().max(0) as u32)?,
+                height: NonZeroU32::new(rect.height().max(0) as u32)?,
+            })
+        })
+        .collect()
 }
 
 /// Draws with the software rasterizer and presents through softbuffer.
@@ -578,23 +624,7 @@ fn present_software(
                 ((source[2] as u32) << 16) | ((source[1] as u32) << 8) | source[0] as u32;
         }
     }
-    let full_damage = [_frame.viewport()];
-    let effective_damage = if renderer.painted_full_frame() {
-        &full_damage[..]
-    } else {
-        _damage
-    };
-    let damage = effective_damage
-        .iter()
-        .filter_map(|rect| {
-            Some(softbuffer::Rect {
-                x: rect.left.max(0) as u32,
-                y: rect.top.max(0) as u32,
-                width: NonZeroU32::new(rect.width().max(0) as u32)?,
-                height: NonZeroU32::new(rect.height().max(0) as u32)?,
-            })
-        })
-        .collect::<Vec<_>>();
+    let damage = softbuffer_damage(renderer, _frame, _damage);
     let present_started = Instant::now();
     buffer.present_with_damage(&damage).map_err(|error| {
         WinitRenderError::new(
