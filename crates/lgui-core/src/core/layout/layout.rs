@@ -134,7 +134,63 @@ impl LayoutRuntime {
         } else {
             changes.changed.clone()
         };
-        let next_inputs = candidate_ids
+        let next_inputs = self.collect_inputs(tree, &candidate_ids);
+        let visited_nodes = next_inputs.len();
+        let dirty = self.dirty_boundaries(tree, first_layout, &next_inputs, &changes);
+
+        self.restore_retained_outputs(tree, &candidate_ids);
+
+        let dirty_roots = minimal_dirty_roots(tree, dirty);
+        let mut laid_out_ids = dirty_roots
+            .iter()
+            .flat_map(|root| subtree_ids(tree, root))
+            .collect::<HashSet<_>>();
+        self.reset_laid_out_nodes(tree, &laid_out_ids, &next_inputs);
+        for root in dirty_roots {
+            layout_subtree(tree, root);
+        }
+        if !laid_out_ids.is_empty() {
+            let viewport = self.viewport.unwrap_or_else(|| {
+                tree.nodes()
+                    .iter()
+                    .filter(|n| n.parent.is_none())
+                    .map(|n| n.layout_rect)
+                    .reduce(UiRect::union)
+                    .unwrap_or_default()
+            });
+            let (positioned, errors) = super::position::apply(tree, viewport);
+            self.position_errors = errors;
+            laid_out_ids.extend(positioned);
+            super::overflow::apply(tree, &laid_out_ids);
+            tree.reorder_by_hierarchy();
+            let extra = tree.take_projection_changes();
+            changes.structure_changed |= extra.structure_changed;
+            changes.changed.extend(extra.changed);
+        }
+        for removed in &changes.removed {
+            self.inputs.remove(removed);
+            self.outputs.remove(removed);
+        }
+        self.inputs.extend(next_inputs);
+        self.record_outputs(tree, &laid_out_ids);
+        let laid_out_nodes = laid_out_ids.len();
+        changes.changed.extend(laid_out_ids);
+        self.metrics = LayoutCommitMetrics {
+            visited_nodes,
+            laid_out_nodes,
+            reused_nodes: visited_nodes.saturating_sub(laid_out_nodes),
+        };
+        (self.metrics, changes)
+    }
+
+    /// Snapshots each candidate's layout input, retaining the previous geometry for
+    /// unchanged paint-only values.
+    fn collect_inputs(
+        &self,
+        tree: &HostTree,
+        candidate_ids: &HashSet<UiId>,
+    ) -> HashMap<UiId, LayoutInput> {
+        candidate_ids
             .iter()
             .filter_map(|id| {
                 let node = tree.node(id)?;
@@ -174,8 +230,17 @@ impl LayoutRuntime {
                     },
                 ))
             })
-            .collect::<HashMap<_, _>>();
-        let visited_nodes = next_inputs.len();
+            .collect::<HashMap<_, _>>()
+    }
+
+    /// Finds the layout boundaries whose subtrees must be laid out again.
+    fn dirty_boundaries(
+        &self,
+        tree: &HostTree,
+        first_layout: bool,
+        next_inputs: &HashMap<UiId, LayoutInput>,
+        changes: &super::ProjectionChanges,
+    ) -> HashSet<UiId> {
         let mut dirty = HashSet::new();
 
         if first_layout {
@@ -186,7 +251,7 @@ impl LayoutRuntime {
                     .map(|node| node.id.clone()),
             );
         } else {
-            for (id, input) in &next_inputs {
+            for (id, input) in next_inputs {
                 match self.inputs.get(id) {
                     None => {
                         dirty.insert(layout_boundary(tree, id));
@@ -216,8 +281,12 @@ impl LayoutRuntime {
                 }
             }
         }
+        dirty
+    }
 
-        for id in &candidate_ids {
+    /// Copies retained layout outputs back onto candidate nodes, writing only differences.
+    fn restore_retained_outputs(&self, tree: &mut HostTree, candidate_ids: &HashSet<UiId>) {
+        for id in candidate_ids {
             // Writing a node copies it when the host still shares it, so only write a difference.
             let unchanged =
                 tree.node(id)
@@ -244,13 +313,16 @@ impl LayoutRuntime {
                 node.overflow_hidden = output.overflow_hidden;
             }
         }
+    }
 
-        let dirty_roots = minimal_dirty_roots(tree, dirty);
-        let mut laid_out_ids = dirty_roots
-            .iter()
-            .flat_map(|root| subtree_ids(tree, root))
-            .collect::<HashSet<_>>();
-        for id in &laid_out_ids {
+    /// Resets nodes about to be laid out to their input geometry.
+    fn reset_laid_out_nodes(
+        &self,
+        tree: &mut HostTree,
+        laid_out_ids: &HashSet<UiId>,
+        next_inputs: &HashMap<UiId, LayoutInput>,
+    ) {
+        for id in laid_out_ids {
             let Some(input) = next_inputs.get(id).or_else(|| self.inputs.get(id)) else {
                 continue;
             };
@@ -275,33 +347,10 @@ impl LayoutRuntime {
                 node.overflow_hidden = false;
             }
         }
-        for root in dirty_roots {
-            layout_subtree(tree, root);
-        }
-        if !laid_out_ids.is_empty() {
-            let viewport = self.viewport.unwrap_or_else(|| {
-                tree.nodes()
-                    .iter()
-                    .filter(|n| n.parent.is_none())
-                    .map(|n| n.layout_rect)
-                    .reduce(UiRect::union)
-                    .unwrap_or_default()
-            });
-            let (positioned, errors) = super::position::apply(tree, viewport);
-            self.position_errors = errors;
-            laid_out_ids.extend(positioned);
-            super::overflow::apply(tree, &laid_out_ids);
-            tree.reorder_by_hierarchy();
-            let extra = tree.take_projection_changes();
-            changes.structure_changed |= extra.structure_changed;
-            changes.changed.extend(extra.changed);
-        }
-        for removed in &changes.removed {
-            self.inputs.remove(removed);
-            self.outputs.remove(removed);
-        }
-        self.inputs.extend(next_inputs);
-        for id in &laid_out_ids {
+    }
+
+    fn record_outputs(&mut self, tree: &HostTree, laid_out_ids: &HashSet<UiId>) {
+        for id in laid_out_ids {
             let Some(node) = tree.node(id) else {
                 continue;
             };
@@ -318,14 +367,6 @@ impl LayoutRuntime {
                 },
             );
         }
-        let laid_out_nodes = laid_out_ids.len();
-        changes.changed.extend(laid_out_ids);
-        self.metrics = LayoutCommitMetrics {
-            visited_nodes,
-            laid_out_nodes,
-            reused_nodes: visited_nodes.saturating_sub(laid_out_nodes),
-        };
-        (self.metrics, changes)
     }
 
     pub fn metrics(&self) -> LayoutCommitMetrics {
