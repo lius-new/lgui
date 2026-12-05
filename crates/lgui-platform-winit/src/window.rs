@@ -75,6 +75,21 @@ pub(super) fn prepare_auxiliary_window(
     (options, application_root_view(context.clone(), view))
 }
 
+/// Per-frame figures handed to the diagnostics recorder.
+#[cfg(feature = "diagnostics")]
+struct FrameTrace<'a> {
+    started: Instant,
+    build_ms: f32,
+    draw_present_ms: f32,
+    physical: PhysicalSize,
+    viewport: UiRect,
+    damage: &'a [PhysicalRect],
+    frame: &'a FrameInfo<'a>,
+    scene: &'a lgui_core::core::Scene,
+    commit: &'a lgui_core::host::HostCommit,
+    timings: WinitFrameTimings,
+}
+
 impl WinitWindow {
     pub(super) fn screen_cursor_position(&self) -> Option<PhysicalPosition<i32>> {
         let cursor = self.cursor?;
@@ -160,30 +175,7 @@ impl WinitWindow {
                     lgui_core::core::PlatformEvent::ScaleFactorChanged(self.window.scale_factor()),
                 ));
             }
-            WindowEvent::Focused(focused) => {
-                if !focused {
-                    // A release may never arrive once focus is gone.
-                    self.buttons_down = 0;
-                    self.left_pressed = false;
-                    if std::mem::take(&mut self.leave_deferred) {
-                        let point = self.cursor.take().unwrap_or_default();
-                        self.dispatch_input(InputEvent::PointerLeave(PointerData::mouse(point)));
-                        self.context.emit(lgui_core::window::WindowPointerLeft {
-                            window_id: self.id.clone(),
-                        });
-                    }
-                }
-                self.context.emit(lgui_core::window::WindowFocusChanged {
-                    window_id: self.id.clone(),
-                    focused,
-                });
-                self.dispatch_input(InputEvent::Platform(
-                    lgui_core::core::PlatformEvent::Focused(focused),
-                ));
-                if !focused && self.options.hide_on_deactivate {
-                    self.set_desired_visibility(false);
-                }
-            }
+            WindowEvent::Focused(focused) => self.on_focus_changed(focused),
             WindowEvent::ThemeChanged(theme) => self.dispatch_input(InputEvent::Platform(
                 lgui_core::core::PlatformEvent::ThemeChanged(match theme {
                     winit::window::Theme::Light => lgui_core::core::PlatformTheme::Light,
@@ -191,156 +183,22 @@ impl WinitWindow {
                 }),
             )),
             WindowEvent::Occluded(occluded) => self.occluded = occluded,
-            WindowEvent::CursorMoved { position, .. } => {
-                let point = self.scale.logical_point(PhysicalPoint::new(
-                    position.x.round() as i32,
-                    position.y.round() as i32,
-                ));
-                if self.left_pressed {
-                    let should_start_drag = self.drag_pending.as_ref().is_some_and(|pending| {
-                        let dx = point.x - pending.point.x;
-                        let dy = point.y - pending.point.y;
-                        (dx * dx + dy * dy).sqrt() > DRAG_START_THRESHOLD
-                    });
-                    if should_start_drag {
-                        self.drag_pending = None;
-                        #[cfg(target_os = "windows")]
-                        super::winit_windows::begin_os_move(&self.window);
-                        #[cfg(not(target_os = "windows"))]
-                        let _ = self.window.drag_window();
-                    }
-                }
-                self.cursor = Some(point);
-                self.sync_cursor(point);
-                self.dispatch_input(InputEvent::PointerMove(PointerData::mouse(point)));
-            }
+            WindowEvent::CursorMoved { position, .. } => self.on_cursor_moved(position),
             WindowEvent::CursorEntered { .. } => {
                 self.leave_deferred = false;
                 if let Some(point) = self.cursor {
                     self.dispatch_input(InputEvent::PointerEnter(PointerData::mouse(point)));
                 }
             }
-            WindowEvent::CursorLeft { .. } => {
-                if self.buttons_down > 0 {
-                    // Keep the press alive so drags (selection, scrollbar
-                    // thumbs) keep tracking the pointer outside the window.
-                    self.leave_deferred = true;
-                    return;
-                }
-                let point = self.cursor.unwrap_or_default();
-                self.dispatch_input(InputEvent::PointerLeave(PointerData::mouse(point)));
-                self.context.emit(lgui_core::window::WindowPointerLeft {
-                    window_id: self.id.clone(),
-                });
-                self.cursor = None;
-            }
-            WindowEvent::MouseInput { state, button, .. } => {
-                let pointer = PointerData::mouse(self.cursor.unwrap_or_default());
-                let button = pointer_button(button);
-                match state {
-                    ElementState::Pressed => self.buttons_down += 1,
-                    ElementState::Released => {
-                        self.buttons_down = self.buttons_down.saturating_sub(1)
-                    }
-                }
-                if state == ElementState::Pressed
-                    && button == PointerButton::Left
-                    && !self.options.native_titlebar
-                {
-                    self.left_pressed = true;
-                    let size = self.window.inner_size();
-                    let physical = self.scale.physical_point(pointer.point);
-                    let resize_zone = self
-                        .options
-                        .resizable
-                        .then(|| {
-                            resize_direction(
-                                physical,
-                                WinitPhysicalSize::new(size.width, size.height),
-                                (RESIZE_BORDER_PX * self.scale.factor()).ceil().max(1.0) as i32,
-                            )
-                        })
-                        .flatten();
-                    if let Some(direction) = resize_zone {
-                        self.drag_pending = None;
-                        #[cfg(target_os = "windows")]
-                        super::winit_windows::begin_os_resize(&self.window, direction);
-                        #[cfg(not(target_os = "windows"))]
-                        let _ = self.window.drag_resize_window(direction);
-                    } else if self
-                        .session
-                        .tree()
-                        .hit_test(pointer.point)
-                        .is_some_and(|hit| {
-                            hit.interaction == lgui_core::core::InteractionRole::WindowDragRegion
-                        })
-                    {
-                        self.begin_titlebar_press(pointer.point);
-                    } else {
-                        self.drag_pending = None;
-                    }
-                }
-                let released = state == ElementState::Released && button == PointerButton::Left;
-                if released {
-                    self.left_pressed = false;
-                }
-                self.dispatch_input(match state {
-                    ElementState::Pressed => InputEvent::PointerDown { pointer, button },
-                    ElementState::Released => InputEvent::PointerUp { pointer, button },
-                });
-                if released {
-                    // Drop the drag-pinned cursor (e.g. resize) immediately on
-                    // release instead of waiting for the next CursorMoved.
-                    if let Some(point) = self.cursor {
-                        self.sync_cursor(point);
-                    }
-                }
-                if self.buttons_down == 0 && self.leave_deferred {
-                    self.leave_deferred = false;
-                    let point = self.cursor.unwrap_or_default();
-                    self.dispatch_input(InputEvent::PointerLeave(PointerData::mouse(point)));
-                    self.context.emit(lgui_core::window::WindowPointerLeft {
-                        window_id: self.id.clone(),
-                    });
-                    self.cursor = None;
-                }
-            }
-            WindowEvent::MouseWheel { delta, phase, .. } => {
-                let point = self.cursor.unwrap_or_default();
-                let phase = touch_phase(phase);
-                let delta = match delta {
-                    MouseScrollDelta::LineDelta(x, y) => WheelDelta {
-                        x,
-                        y,
-                        unit: lgui_core::core::WheelUnit::Lines,
-                        phase,
-                        modifiers: key_modifiers(self.modifiers),
-                    },
-                    MouseScrollDelta::PixelDelta(position) => WheelDelta {
-                        x: position.x as f32 / self.scale.factor(),
-                        y: position.y as f32 / self.scale.factor(),
-                        unit: lgui_core::core::WheelUnit::Pixels,
-                        phase,
-                        modifiers: key_modifiers(self.modifiers),
-                    },
-                };
-                self.dispatch_input(InputEvent::Wheel { point, delta });
-            }
+            WindowEvent::CursorLeft { .. } => self.on_cursor_left(),
+            WindowEvent::MouseInput { state, button, .. } => self.on_mouse_input(state, button),
+            WindowEvent::MouseWheel { delta, phase, .. } => self.on_mouse_wheel(delta, phase),
             WindowEvent::ModifiersChanged(modifiers) => self.modifiers = modifiers.state(),
             WindowEvent::KeyboardInput {
                 event,
                 is_synthetic: false,
                 ..
-            } => {
-                let text = text_input_for_key(&event);
-                let flags = self.dispatch_input_with_flags(InputEvent::Keyboard(keyboard_event(
-                    event,
-                    self.modifiers,
-                )));
-                if let Some(text) = text_input_after_key_dispatch(text, flags) {
-                    self.dispatch_input(InputEvent::TextInput(text));
-                }
-            }
+            } => self.on_keyboard_input(event),
             WindowEvent::Ime(event) => self.dispatch_input(InputEvent::Ime(match event {
                 Ime::Enabled => ImeEvent::Enabled,
                 Ime::Preedit(text, cursor) => ImeEvent::Preedit {
@@ -350,24 +208,7 @@ impl WinitWindow {
                 Ime::Commit(text) => ImeEvent::Commit(text),
                 Ime::Disabled => ImeEvent::Disabled,
             })),
-            WindowEvent::Touch(touch) => {
-                let point = self.scale.logical_point(PhysicalPoint::new(
-                    touch.location.x.round() as i32,
-                    touch.location.y.round() as i32,
-                ));
-                self.dispatch_input(InputEvent::Touch {
-                    pointer: PointerData {
-                        id: PointerId(touch.id),
-                        kind: PointerKind::Touch,
-                        point,
-                        pressure: touch.force.map(|force| {
-                            (force.normalized().clamp(0.0, 1.0) * u16::MAX as f64).round() as u16
-                        }),
-                        primary: touch.id == 0,
-                    },
-                    phase: touch_phase(touch.phase),
-                });
-            }
+            WindowEvent::Touch(touch) => self.on_touch(touch),
             WindowEvent::HoveredFile(path) => self.dispatch_input(InputEvent::Platform(
                 lgui_core::core::PlatformEvent::FileHovered(path),
             )),
@@ -379,6 +220,190 @@ impl WinitWindow {
             )),
             _ => {}
         }
+    }
+
+    fn on_focus_changed(&mut self, focused: bool) {
+        if !focused {
+            // A release may never arrive once focus is gone.
+            self.buttons_down = 0;
+            self.left_pressed = false;
+            if std::mem::take(&mut self.leave_deferred) {
+                let point = self.cursor.take().unwrap_or_default();
+                self.dispatch_input(InputEvent::PointerLeave(PointerData::mouse(point)));
+                self.context.emit(lgui_core::window::WindowPointerLeft {
+                    window_id: self.id.clone(),
+                });
+            }
+        }
+        self.context.emit(lgui_core::window::WindowFocusChanged {
+            window_id: self.id.clone(),
+            focused,
+        });
+        self.dispatch_input(InputEvent::Platform(
+            lgui_core::core::PlatformEvent::Focused(focused),
+        ));
+        if !focused && self.options.hide_on_deactivate {
+            self.set_desired_visibility(false);
+        }
+    }
+
+    fn on_cursor_moved(&mut self, position: PhysicalPosition<f64>) {
+        let point = self.scale.logical_point(PhysicalPoint::new(
+            position.x.round() as i32,
+            position.y.round() as i32,
+        ));
+        if self.left_pressed {
+            let should_start_drag = self.drag_pending.as_ref().is_some_and(|pending| {
+                let dx = point.x - pending.point.x;
+                let dy = point.y - pending.point.y;
+                (dx * dx + dy * dy).sqrt() > DRAG_START_THRESHOLD
+            });
+            if should_start_drag {
+                self.drag_pending = None;
+                #[cfg(target_os = "windows")]
+                super::winit_windows::begin_os_move(&self.window);
+                #[cfg(not(target_os = "windows"))]
+                let _ = self.window.drag_window();
+            }
+        }
+        self.cursor = Some(point);
+        self.sync_cursor(point);
+        self.dispatch_input(InputEvent::PointerMove(PointerData::mouse(point)));
+    }
+
+    fn on_cursor_left(&mut self) {
+        if self.buttons_down > 0 {
+            // Keep the press alive so drags (selection, scrollbar
+            // thumbs) keep tracking the pointer outside the window.
+            self.leave_deferred = true;
+            return;
+        }
+        let point = self.cursor.unwrap_or_default();
+        self.dispatch_input(InputEvent::PointerLeave(PointerData::mouse(point)));
+        self.context.emit(lgui_core::window::WindowPointerLeft {
+            window_id: self.id.clone(),
+        });
+        self.cursor = None;
+    }
+
+    fn on_mouse_input(&mut self, state: ElementState, button: winit::event::MouseButton) {
+        let pointer = PointerData::mouse(self.cursor.unwrap_or_default());
+        let button = pointer_button(button);
+        match state {
+            ElementState::Pressed => self.buttons_down += 1,
+            ElementState::Released => self.buttons_down = self.buttons_down.saturating_sub(1),
+        }
+        if state == ElementState::Pressed
+            && button == PointerButton::Left
+            && !self.options.native_titlebar
+        {
+            self.begin_left_press(pointer.point);
+        }
+        let released = state == ElementState::Released && button == PointerButton::Left;
+        if released {
+            self.left_pressed = false;
+        }
+        self.dispatch_input(match state {
+            ElementState::Pressed => InputEvent::PointerDown { pointer, button },
+            ElementState::Released => InputEvent::PointerUp { pointer, button },
+        });
+        if released {
+            // Drop the drag-pinned cursor (e.g. resize) immediately on
+            // release instead of waiting for the next CursorMoved.
+            if let Some(point) = self.cursor {
+                self.sync_cursor(point);
+            }
+        }
+        if self.buttons_down == 0 && self.leave_deferred {
+            self.leave_deferred = false;
+            let point = self.cursor.unwrap_or_default();
+            self.dispatch_input(InputEvent::PointerLeave(PointerData::mouse(point)));
+            self.context.emit(lgui_core::window::WindowPointerLeft {
+                window_id: self.id.clone(),
+            });
+            self.cursor = None;
+        }
+    }
+
+    /// A left press in a borderless window starts an OS resize, a title-bar drag, or neither.
+    fn begin_left_press(&mut self, point: Point) {
+        self.left_pressed = true;
+        let size = self.window.inner_size();
+        let physical = self.scale.physical_point(point);
+        let resize_zone = self
+            .options
+            .resizable
+            .then(|| {
+                resize_direction(
+                    physical,
+                    WinitPhysicalSize::new(size.width, size.height),
+                    (RESIZE_BORDER_PX * self.scale.factor()).ceil().max(1.0) as i32,
+                )
+            })
+            .flatten();
+        if let Some(direction) = resize_zone {
+            self.drag_pending = None;
+            #[cfg(target_os = "windows")]
+            super::winit_windows::begin_os_resize(&self.window, direction);
+            #[cfg(not(target_os = "windows"))]
+            let _ = self.window.drag_resize_window(direction);
+        } else if self.session.tree().hit_test(point).is_some_and(|hit| {
+            hit.interaction == lgui_core::core::InteractionRole::WindowDragRegion
+        }) {
+            self.begin_titlebar_press(point);
+        } else {
+            self.drag_pending = None;
+        }
+    }
+
+    fn on_mouse_wheel(&mut self, delta: MouseScrollDelta, phase: winit::event::TouchPhase) {
+        let point = self.cursor.unwrap_or_default();
+        let phase = touch_phase(phase);
+        let delta = match delta {
+            MouseScrollDelta::LineDelta(x, y) => WheelDelta {
+                x,
+                y,
+                unit: lgui_core::core::WheelUnit::Lines,
+                phase,
+                modifiers: key_modifiers(self.modifiers),
+            },
+            MouseScrollDelta::PixelDelta(position) => WheelDelta {
+                x: position.x as f32 / self.scale.factor(),
+                y: position.y as f32 / self.scale.factor(),
+                unit: lgui_core::core::WheelUnit::Pixels,
+                phase,
+                modifiers: key_modifiers(self.modifiers),
+            },
+        };
+        self.dispatch_input(InputEvent::Wheel { point, delta });
+    }
+
+    fn on_keyboard_input(&mut self, event: winit::event::KeyEvent) {
+        let text = text_input_for_key(&event);
+        let flags = self
+            .dispatch_input_with_flags(InputEvent::Keyboard(keyboard_event(event, self.modifiers)));
+        if let Some(text) = text_input_after_key_dispatch(text, flags) {
+            self.dispatch_input(InputEvent::TextInput(text));
+        }
+    }
+
+    fn on_touch(&mut self, touch: winit::event::Touch) {
+        let point = self.scale.logical_point(PhysicalPoint::new(
+            touch.location.x.round() as i32,
+            touch.location.y.round() as i32,
+        ));
+        self.dispatch_input(InputEvent::Touch {
+            pointer: PointerData {
+                id: PointerId(touch.id),
+                kind: PointerKind::Touch,
+                point,
+                pressure: touch.force.map(|force| {
+                    (force.normalized().clamp(0.0, 1.0) * u16::MAX as f64).round() as u16
+                }),
+                primary: touch.id == 0,
+            },
+            phase: touch_phase(touch.phase),
+        });
     }
 
     /// Handle `WindowEvent::Moved` for borderless windows.
@@ -752,6 +777,134 @@ impl WinitWindow {
         self.window.request_redraw();
     }
 
+    #[cfg(feature = "diagnostics")]
+    fn record_frame_diagnostics(&mut self, trace: FrameTrace<'_>) {
+        let Some(diagnostics) = self.diagnostics.clone() else {
+            return;
+        };
+        let FrameTrace {
+            started: frame_started,
+            build_ms: frame_build_ms,
+            draw_present_ms,
+            physical,
+            viewport,
+            damage,
+            frame,
+            scene,
+            commit,
+            timings: frame_timings,
+        } = trace;
+        self.frame_index = self.frame_index.wrapping_add(1);
+        let viewport_pixels = (physical.width.max(1) as u64) * (physical.height.max(1) as u64);
+        let dirty_pixels = damage.iter().fold(0_u64, |total, rect| {
+            total.saturating_add(rect.width().max(0) as u64 * rect.height().max(0) as u64)
+        });
+        diagnostics.record(
+            FrameSample {
+                frame_index: self.frame_index,
+                recorded_at: Instant::now(),
+                backend: self.renderer.name(),
+                renderer: self.renderer.device_info(),
+                mode: if frame.is_full_redraw() {
+                    DiagnosticPresentMode::Full
+                } else {
+                    DiagnosticPresentMode::Dirty
+                },
+                frame_build_ms,
+                diff_ms: 0.0,
+                draw_present_ms,
+                total_ms: frame_started.elapsed().as_secs_f32() * 1_000.0,
+                dirty_rect_count: damage.len(),
+                dirty_area_ratio: dirty_pixels as f32 / viewport_pixels as f32,
+                submit_scope: if frame.is_full_redraw() {
+                    "full"
+                } else {
+                    "dirty"
+                },
+                fallback_reason: self.renderer.fallback_reason(),
+                primary_reason: None,
+                recovery_state: self.recovery.label(),
+                recovery_attempt: self.recovery.attempt(),
+                render: FrameRenderMetrics {
+                    build_host_tree_ms: frame_build_ms,
+                    render_total_ms: frame_build_ms,
+                    node_count: self.session.tree().nodes().len(),
+                    command_count: scene.commands().len(),
+                    host_visited_nodes: commit.metrics.visited_host_nodes,
+                    scene_compiled_nodes: commit.metrics.compiled_scene_nodes,
+                    host_mutations: commit.metrics.host_mutations,
+                    scene_mutations: commit.metrics.scene_mutations,
+                    reused_scene_nodes: commit.metrics.reused_scene_nodes,
+                    ..FrameRenderMetrics::default()
+                },
+                present: {
+                    let cache = self.renderer.cache_stats();
+                    FramePresentMetrics {
+                        acquire_ms: frame_timings.acquire_ms,
+                        draw_commands_ms: frame_timings.draw_ms,
+                        flush_ms: frame_timings.flush_ms,
+                        submit_ms: frame_timings.flush_ms,
+                        present_ms: frame_timings.present_ms,
+                        submitted_pixels: dirty_pixels,
+                        fallback_count: usize::from(self.renderer.fallback_reason().is_some()),
+                        cache_budget_bytes: cache.budget_bytes,
+                        cache_resident_bytes: cache.resident_bytes,
+                        cache_entries: cache.entries,
+                        cache_hits: cache.hits,
+                        cache_misses: cache.misses,
+                        cache_evictions: cache.evictions,
+                        text_cache_resident_bytes: cache.text_resident_bytes,
+                        text_cache_entries: cache.text_entries,
+                        text_cache_hits: cache.text_hits,
+                        text_cache_misses: cache.text_misses,
+                        text_cache_evictions: cache.text_evictions,
+                        largest_cache_entry_bytes: cache.largest_entry_bytes,
+                        largest_text_cache_entry_bytes: cache.largest_text_entry_bytes,
+                        ..FramePresentMetrics::default()
+                    }
+                },
+            },
+            self.session.tree(),
+            viewport,
+        );
+    }
+
+    fn handle_draw_error(&mut self, error: WinitRenderError) {
+        let failed_stage = error.stage;
+        let failed_operation = error.operation;
+        let failed_message = error.message.clone();
+        lgui_core::backend::report_render_error(
+            &self.context,
+            lgui_core::backend::render_error(
+                self.id.clone(),
+                self.renderer.name(),
+                error.stage,
+                error.operation,
+                -1,
+                error.message,
+            ),
+        );
+        self.recover_renderer(failed_stage, failed_operation, &failed_message);
+    }
+
+    fn physical_damage(
+        &self,
+        commit: &lgui_core::host::HostCommit,
+        viewport: PhysicalRect,
+    ) -> Vec<PhysicalRect> {
+        if self.full_redraw {
+            vec![viewport]
+        } else {
+            commit
+                .damage
+                .dirty
+                .effective_rects()
+                .into_iter()
+                .filter_map(|rect| self.scale.physical_rect_outward(rect).intersect(viewport))
+                .collect::<Vec<_>>()
+        }
+    }
+
     pub(super) fn render(&mut self) {
         if !self.visible
             || self.owner_suppressed
@@ -797,21 +950,7 @@ impl WinitWindow {
             self.scale,
         );
         let physical_viewport = PhysicalRect::new(0, 0, physical.width, physical.height);
-        let damage = if self.full_redraw {
-            vec![physical_viewport]
-        } else {
-            commit
-                .damage
-                .dirty
-                .effective_rects()
-                .into_iter()
-                .filter_map(|rect| {
-                    self.scale
-                        .physical_rect_outward(rect)
-                        .intersect(physical_viewport)
-                })
-                .collect::<Vec<_>>()
-        };
+        let damage = self.physical_damage(&commit, physical_viewport);
         #[cfg(feature = "images")]
         lgui_assets::backend::update_image_reachability(
             self.memory_instance,
@@ -853,21 +992,7 @@ impl WinitWindow {
         let frame_timings = match result {
             Ok(timings) => timings,
             Err(error) => {
-                let failed_stage = error.stage;
-                let failed_operation = error.operation;
-                let failed_message = error.message.clone();
-                lgui_core::backend::report_render_error(
-                    &self.context,
-                    lgui_core::backend::render_error(
-                        self.id.clone(),
-                        self.renderer.name(),
-                        error.stage,
-                        error.operation,
-                        -1,
-                        error.message,
-                    ),
-                );
-                self.recover_renderer(failed_stage, failed_operation, &failed_message);
+                self.handle_draw_error(error);
                 return;
             }
         };
@@ -881,81 +1006,18 @@ impl WinitWindow {
             _ => RendererRecoveryState::Healthy,
         };
         #[cfg(feature = "diagnostics")]
-        if let Some(diagnostics) = self.diagnostics.clone() {
-            self.frame_index = self.frame_index.wrapping_add(1);
-            let viewport_pixels = (physical.width.max(1) as u64) * (physical.height.max(1) as u64);
-            let dirty_pixels = damage.iter().fold(0_u64, |total, rect| {
-                total.saturating_add(rect.width().max(0) as u64 * rect.height().max(0) as u64)
-            });
-            diagnostics.record(
-                FrameSample {
-                    frame_index: self.frame_index,
-                    recorded_at: Instant::now(),
-                    backend: self.renderer.name(),
-                    renderer: self.renderer.device_info(),
-                    mode: if frame.is_full_redraw() {
-                        DiagnosticPresentMode::Full
-                    } else {
-                        DiagnosticPresentMode::Dirty
-                    },
-                    frame_build_ms,
-                    diff_ms: 0.0,
-                    draw_present_ms,
-                    total_ms: frame_started.elapsed().as_secs_f32() * 1_000.0,
-                    dirty_rect_count: damage.len(),
-                    dirty_area_ratio: dirty_pixels as f32 / viewport_pixels as f32,
-                    submit_scope: if frame.is_full_redraw() {
-                        "full"
-                    } else {
-                        "dirty"
-                    },
-                    fallback_reason: self.renderer.fallback_reason(),
-                    primary_reason: None,
-                    recovery_state: self.recovery.label(),
-                    recovery_attempt: self.recovery.attempt(),
-                    render: FrameRenderMetrics {
-                        build_host_tree_ms: frame_build_ms,
-                        render_total_ms: frame_build_ms,
-                        node_count: self.session.tree().nodes().len(),
-                        command_count: scene.commands().len(),
-                        host_visited_nodes: commit.metrics.visited_host_nodes,
-                        scene_compiled_nodes: commit.metrics.compiled_scene_nodes,
-                        host_mutations: commit.metrics.host_mutations,
-                        scene_mutations: commit.metrics.scene_mutations,
-                        reused_scene_nodes: commit.metrics.reused_scene_nodes,
-                        ..FrameRenderMetrics::default()
-                    },
-                    present: {
-                        let cache = self.renderer.cache_stats();
-                        FramePresentMetrics {
-                            acquire_ms: frame_timings.acquire_ms,
-                            draw_commands_ms: frame_timings.draw_ms,
-                            flush_ms: frame_timings.flush_ms,
-                            submit_ms: frame_timings.flush_ms,
-                            present_ms: frame_timings.present_ms,
-                            submitted_pixels: dirty_pixels,
-                            fallback_count: usize::from(self.renderer.fallback_reason().is_some()),
-                            cache_budget_bytes: cache.budget_bytes,
-                            cache_resident_bytes: cache.resident_bytes,
-                            cache_entries: cache.entries,
-                            cache_hits: cache.hits,
-                            cache_misses: cache.misses,
-                            cache_evictions: cache.evictions,
-                            text_cache_resident_bytes: cache.text_resident_bytes,
-                            text_cache_entries: cache.text_entries,
-                            text_cache_hits: cache.text_hits,
-                            text_cache_misses: cache.text_misses,
-                            text_cache_evictions: cache.text_evictions,
-                            largest_cache_entry_bytes: cache.largest_entry_bytes,
-                            largest_text_cache_entry_bytes: cache.largest_text_entry_bytes,
-                            ..FramePresentMetrics::default()
-                        }
-                    },
-                },
-                self.session.tree(),
-                viewport,
-            );
-        }
+        self.record_frame_diagnostics(FrameTrace {
+            started: frame_started,
+            build_ms: frame_build_ms,
+            draw_present_ms,
+            physical,
+            viewport,
+            damage: &damage,
+            frame: &frame,
+            scene: &scene,
+            commit: &commit,
+            timings: frame_timings,
+        });
         self.full_redraw = false;
         self.sync_ime();
         self.session.runtime().run_effects();
