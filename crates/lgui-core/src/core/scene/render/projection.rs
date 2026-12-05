@@ -3,17 +3,29 @@ use super::{signature::command_signature, transform::translate_command};
 
 pub(super) fn project_command(command: &ScenePrimitive, scale: UiScale) -> ScenePrimitive {
     match command {
+        ScenePrimitive::Rect { .. }
+        | ScenePrimitive::Ellipse { .. }
+        | ScenePrimitive::Text { .. }
+        | ScenePrimitive::Custom { .. }
+        | ScenePrimitive::Line { .. } => project_shape(command, scale),
+        ScenePrimitive::Path { .. }
+        | ScenePrimitive::Image { .. }
+        | ScenePrimitive::Icon { .. }
+        | ScenePrimitive::Glow { .. } => project_media(command, scale),
+        ScenePrimitive::BackdropBlur { .. }
+        | ScenePrimitive::BackdropBlurPath { .. }
+        | ScenePrimitive::ContentBlur { .. }
+        | ScenePrimitive::Overlay { .. } => project_effect(command, scale),
         ScenePrimitive::CompositingLayer { .. }
         | ScenePrimitive::StaticLayer { .. }
-        | ScenePrimitive::ScrollRaster { .. }
-        | ScenePrimitive::Clip { .. }
-        | ScenePrimitive::ClipPath { .. } => project_container(command, scale),
-        _ => project_leaf(command, scale),
+        | ScenePrimitive::ScrollRaster { .. } => project_layer(command, scale),
+        ScenePrimitive::Clip { .. } | ScenePrimitive::ClipPath { .. } => {
+            project_clip(command, scale)
+        }
     }
 }
 
-/// Primitives that draw by themselves and own no child commands.
-fn project_leaf(command: &ScenePrimitive, scale: UiScale) -> ScenePrimitive {
+fn project_shape(command: &ScenePrimitive, scale: UiScale) -> ScenePrimitive {
     match command {
         ScenePrimitive::Rect {
             id,
@@ -82,6 +94,12 @@ fn project_leaf(command: &ScenePrimitive, scale: UiScale) -> ScenePrimitive {
             stroke: project_stroke(*stroke, scale),
             phase: *phase,
         },
+        _ => unreachable!("dispatched by project_command"),
+    }
+}
+
+fn project_media(command: &ScenePrimitive, scale: UiScale) -> ScenePrimitive {
+    match command {
         ScenePrimitive::Path {
             id,
             rect,
@@ -138,6 +156,12 @@ fn project_leaf(command: &ScenePrimitive, scale: UiScale) -> ScenePrimitive {
             alpha: *alpha,
             phase: *phase,
         },
+        _ => unreachable!("dispatched by project_command"),
+    }
+}
+
+fn project_effect(command: &ScenePrimitive, scale: UiScale) -> ScenePrimitive {
+    match command {
         ScenePrimitive::BackdropBlur {
             id,
             rect,
@@ -191,64 +215,75 @@ fn project_leaf(command: &ScenePrimitive, scale: UiScale) -> ScenePrimitive {
             style: style.clone(),
             phase: *phase,
         },
-        _ => unreachable!("container primitives are projected by project_container"),
+        _ => unreachable!("dispatched by project_command"),
     }
 }
 
-/// Primitives that hold child commands, which are projected with them.
-fn project_container(command: &ScenePrimitive, scale: UiScale) -> ScenePrimitive {
+fn project_compositing_layer(
+    command: &ScenePrimitive,
+    scale: UiScale,
+    signature_scale: u64,
+) -> ScenePrimitive {
+    let ScenePrimitive::CompositingLayer {
+        id,
+        rect,
+        spec,
+        commands,
+        content_signature,
+        phase,
+    } = command
+    else {
+        unreachable!("dispatched by project_layer")
+    };
+    let mut spec = *spec;
+    spec.transform = spec.transform.project_to_physical(scale);
+    spec.shadow = spec.shadow.map(|shadow| shadow.project_to_physical(scale));
+    let projected_rect = scale.physical_ui_rect(*rect);
+    let rect = if spec.shadow.is_some() {
+        UiRect::new(
+            projected_rect.left.floor(),
+            projected_rect.top.floor(),
+            projected_rect.right.ceil(),
+            projected_rect.bottom.ceil(),
+        )
+    } else {
+        projected_rect
+    };
+    let commands = commands
+        .iter()
+        .map(|command| {
+            let projected = project_command(command, scale);
+            if rect.left == projected_rect.left && rect.top == projected_rect.top {
+                projected
+            } else {
+                translate_command(
+                    &projected,
+                    projected_rect.left - rect.left,
+                    projected_rect.top - rect.top,
+                )
+            }
+        })
+        .collect::<Vec<_>>();
+    let content_signature = if spec.shadow.is_some() {
+        command_signature(&commands)
+    } else {
+        content_signature ^ signature_scale
+    };
+    ScenePrimitive::CompositingLayer {
+        id: id.clone(),
+        rect,
+        spec,
+        commands,
+        content_signature,
+        phase: *phase,
+    }
+}
+
+fn project_layer(command: &ScenePrimitive, scale: UiScale) -> ScenePrimitive {
     let signature_scale = scale.factor().to_bits() as u64;
     match command {
-        ScenePrimitive::CompositingLayer {
-            id,
-            rect,
-            spec,
-            commands,
-            content_signature,
-            phase,
-        } => {
-            let mut spec = *spec;
-            spec.transform = spec.transform.project_to_physical(scale);
-            spec.shadow = spec.shadow.map(|shadow| shadow.project_to_physical(scale));
-            let projected_rect = scale.physical_ui_rect(*rect);
-            let rect = if spec.shadow.is_some() {
-                UiRect::new(
-                    projected_rect.left.floor(),
-                    projected_rect.top.floor(),
-                    projected_rect.right.ceil(),
-                    projected_rect.bottom.ceil(),
-                )
-            } else {
-                projected_rect
-            };
-            let commands = commands
-                .iter()
-                .map(|command| {
-                    let projected = project_command(command, scale);
-                    if rect.left == projected_rect.left && rect.top == projected_rect.top {
-                        projected
-                    } else {
-                        translate_command(
-                            &projected,
-                            projected_rect.left - rect.left,
-                            projected_rect.top - rect.top,
-                        )
-                    }
-                })
-                .collect::<Vec<_>>();
-            let content_signature = if spec.shadow.is_some() {
-                command_signature(&commands)
-            } else {
-                content_signature ^ signature_scale
-            };
-            ScenePrimitive::CompositingLayer {
-                id: id.clone(),
-                rect,
-                spec,
-                commands,
-                content_signature,
-                phase: *phase,
-            }
+        ScenePrimitive::CompositingLayer { .. } => {
+            project_compositing_layer(command, scale, signature_scale)
         }
         ScenePrimitive::StaticLayer {
             id,
@@ -298,6 +333,13 @@ fn project_container(command: &ScenePrimitive, scale: UiScale) -> ScenePrimitive
                 phase: *phase,
             }
         }
+        _ => unreachable!("dispatched by project_command"),
+    }
+}
+
+fn project_clip(command: &ScenePrimitive, scale: UiScale) -> ScenePrimitive {
+    let signature_scale = scale.factor().to_bits() as u64;
+    match command {
         ScenePrimitive::Clip {
             id,
             rect,
@@ -333,7 +375,7 @@ fn project_container(command: &ScenePrimitive, scale: UiScale) -> ScenePrimitive
             child_signature: child_signature ^ signature_scale,
             phase: *phase,
         },
-        _ => unreachable!("leaf primitives are projected by project_leaf"),
+        _ => unreachable!("dispatched by project_command"),
     }
 }
 
