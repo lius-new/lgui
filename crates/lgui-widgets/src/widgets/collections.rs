@@ -238,110 +238,11 @@ pub fn tree_view(
         rect,
         Arc::new(RowHeights::uniform(rows.len(), 26.0)),
         offset,
-        move |i, row| {
-            let item = rows[i].clone();
-            let is_selected = selected.get().as_ref() == Some(&item.id);
-            let selected = selected.clone();
-            let expand = expanded.clone();
-            let id = item.id.clone();
-            let stable_key = id.clone();
-            let label = format!(
-                "{}{}",
-                if item.has_children {
-                    if item.expanded { "▾ " } else { "▸ " }
-                } else {
-                    "  "
-                },
-                item.label
-            );
-            let mut sem = Semantics::new(SemanticRole::TreeItem).name(item.label.to_string());
-            sem.state.selected = is_selected;
-            sem.state.expanded = item.has_children.then_some(item.expanded);
-            Element::new(move |cx| {
-                let t = cx
-                    .try_use_context::<ThemeContext>()
-                    .map(|t| *t.tokens())
-                    .unwrap_or_default();
-                let mut root = UiElement::panel(
-                    cx.id.clone(),
-                    row,
-                    VisualStyle::filled(if is_selected {
-                        t.colors.surface_hover
-                    } else {
-                        t.colors.surface
-                    }),
-                )
-                .interaction(InteractionRole::Row)
-                .semantics(sem);
-                let text = UiRect::new(
-                    row.left + item.depth as f32 * 16.0 + 4.0,
-                    row.top,
-                    row.right,
-                    row.bottom,
-                );
-                root = root.child(
-                    UiElement::text(
-                        cx.auto_id(),
-                        text,
-                        label,
-                        TextStyle::new(t.colors.text, t.typography.body_size.abs() as f32, 400),
-                    )
-                    .overflow(Overflow::Ellipsis),
-                );
-                root
-            })
-            .key(stable_key.as_ref())
-            .on_click_event(move |cx| {
-                selected.set(Some(id.clone()));
-                if item.has_children {
-                    expand.update(|set| {
-                        if !set.remove(&id) {
-                            set.insert(id.clone());
-                        }
-                    });
-                }
-                cx.stop_propagation();
-            })
-        },
+        move |i, row| tree_row(row, rows[i].clone(), selected.clone(), expanded.clone()),
     )
     .semantics(Semantics::new(SemanticRole::Tree))
     .on_key_down(move |cx, key| {
-        if keys.is_empty() {
-            return;
-        }
-        let current = sel.get();
-        let i = keys
-            .iter()
-            .position(|r| Some(&r.id) == current.as_ref())
-            .unwrap_or(0);
-        let mut next = i;
-        let mut handled = true;
-        match key.key {
-            LogicalKey::Named(NamedKey::ArrowDown) => next = (i + 1).min(keys.len() - 1),
-            LogicalKey::Named(NamedKey::ArrowUp) => next = i.saturating_sub(1),
-            LogicalKey::Named(NamedKey::Home) => next = 0,
-            LogicalKey::Named(NamedKey::End) => next = keys.len() - 1,
-            LogicalKey::Named(NamedKey::ArrowRight) => {
-                if keys[i].has_children {
-                    exp.update(|set| {
-                        set.insert(keys[i].id.clone());
-                    });
-                }
-            }
-            LogicalKey::Named(NamedKey::ArrowLeft) => {
-                if keys[i].expanded {
-                    exp.update(|set| {
-                        set.remove(&keys[i].id);
-                    });
-                } else if let Some(parent) = &keys[i].parent
-                    && let Some(p) = keys.iter().position(|r| &r.id == parent)
-                {
-                    next = p;
-                }
-            }
-            _ => handled = false,
-        }
-        if handled {
+        if let Some(next) = tree_key_target(&keys, &exp, &sel.get(), key.key.clone()) {
             cx.prevent_default();
             sel.set(Some(keys[next].id.clone()));
             let top = next as f32 * 26.0;
@@ -352,6 +253,117 @@ pub fn tree_view(
             }
         }
     })
+}
+/// One visible tree row: indent, expander glyph, label and click-to-select/toggle.
+fn tree_row(
+    row: UiRect,
+    item: TreeRow,
+    selected: WidgetValue<Option<Arc<str>>>,
+    expand: WidgetValue<BTreeSet<Arc<str>>>,
+) -> Element {
+    let is_selected = selected.get().as_ref() == Some(&item.id);
+    let id = item.id.clone();
+    let stable_key = id.clone();
+    let label = format!(
+        "{}{}",
+        if item.has_children {
+            if item.expanded { "▾ " } else { "▸ " }
+        } else {
+            "  "
+        },
+        item.label
+    );
+    let mut sem = Semantics::new(SemanticRole::TreeItem).name(item.label.to_string());
+    sem.state.selected = is_selected;
+    sem.state.expanded = item.has_children.then_some(item.expanded);
+    Element::new(move |cx| {
+        let t = cx
+            .try_use_context::<ThemeContext>()
+            .map(|t| *t.tokens())
+            .unwrap_or_default();
+        let mut root = UiElement::panel(
+            cx.id.clone(),
+            row,
+            VisualStyle::filled(if is_selected {
+                t.colors.surface_hover
+            } else {
+                t.colors.surface
+            }),
+        )
+        .interaction(InteractionRole::Row)
+        .semantics(sem);
+        let text = UiRect::new(
+            row.left + item.depth as f32 * 16.0 + 4.0,
+            row.top,
+            row.right,
+            row.bottom,
+        );
+        root = root.child(
+            UiElement::text(
+                cx.auto_id(),
+                text,
+                label,
+                TextStyle::new(t.colors.text, t.typography.body_size.abs() as f32, 400),
+            )
+            .overflow(Overflow::Ellipsis),
+        );
+        root
+    })
+    .key(stable_key.as_ref())
+    .on_click_event(move |cx| {
+        selected.set(Some(id.clone()));
+        if item.has_children {
+            expand.update(|set| {
+                if !set.remove(&id) {
+                    set.insert(id.clone());
+                }
+            });
+        }
+        cx.stop_propagation();
+    })
+}
+/// Applies a navigation key to the tree. Returns the row to select when the key was handled;
+/// expanding or collapsing is applied to `exp` as a side effect.
+fn tree_key_target(
+    keys: &[TreeRow],
+    exp: &WidgetValue<BTreeSet<Arc<str>>>,
+    current: &Option<Arc<str>>,
+    key: LogicalKey,
+) -> Option<usize> {
+    if keys.is_empty() {
+        return None;
+    }
+    let i = keys
+        .iter()
+        .position(|r| Some(&r.id) == current.as_ref())
+        .unwrap_or(0);
+    let mut next = i;
+    match key {
+        LogicalKey::Named(NamedKey::ArrowDown) => next = (i + 1).min(keys.len() - 1),
+        LogicalKey::Named(NamedKey::ArrowUp) => next = i.saturating_sub(1),
+        LogicalKey::Named(NamedKey::Home) => next = 0,
+        LogicalKey::Named(NamedKey::End) => next = keys.len() - 1,
+        LogicalKey::Named(NamedKey::ArrowRight) => {
+            if keys[i].has_children {
+                exp.update(|set| {
+                    set.insert(keys[i].id.clone());
+                });
+            }
+        }
+        LogicalKey::Named(NamedKey::ArrowLeft) => {
+            if keys[i].expanded {
+                exp.update(|set| {
+                    set.remove(&keys[i].id);
+                });
+            } else if let Some(parent) = &keys[i].parent
+                && let Some(p) = keys.iter().position(|r| &r.id == parent)
+            {
+                next = p;
+            }
+        }
+        _ => return None,
+    }
+    Some(next)
 }
 pub fn tabs(
     rect: UiRect,

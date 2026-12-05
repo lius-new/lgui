@@ -43,28 +43,7 @@ pub(super) fn render_select(cx: ElementRenderCx<'_, '_, '_>, select: Select) -> 
         });
     let menu_rect = menu_layout.rect;
     let paint_bounds = select.rect.union(menu_rect);
-    let control_fill = mix_color(style.control_fill, style.control_hover_fill, hover * 0.42);
-    let control_border = if open {
-        style.open_border
-    } else {
-        mix_color(style.border, style.open_border, hover * 0.28)
-    };
-    let border_alpha = if open {
-        0xD8
-    } else {
-        mix_u8(0x58, 0x88, hover)
-    };
-    let control_text_left = if select
-        .options
-        .get(selected)
-        .and_then(|option| option.swatch)
-        .is_some()
-    {
-        select.rect.left + 40.0
-    } else {
-        select.rect.left + 12.0
-    };
-
+    let (control_fill, control_border, border_alpha) = control_colors(&style, hover, open);
     let mut root = UiElement::panel(
         id.clone(),
         select.rect,
@@ -97,54 +76,11 @@ pub(super) fn render_select(cx: ElementRenderCx<'_, '_, '_>, select: Select) -> 
     }
 
     if let Some(option) = select.options.get(selected) {
-        if let Some(swatch) = option.swatch {
-            root = root.child(render_swatch(
-                UiId::owned(format!("{}.selected.swatch", id.as_str())),
-                UiRect::new(
-                    select.rect.left + 12.0,
-                    select.rect.top + 10.0,
-                    select.rect.left + 30.0,
-                    select.rect.bottom - 10.0,
-                ),
-                swatch,
-                style.swatch_border,
-                select.phase,
-            ));
+        for child in selected_value(&select, &id, &style, option) {
+            root = root.child(child);
         }
-        root = root.child(
-            UiElement::text(
-                UiId::owned(format!("{}.selected.label", id.as_str())),
-                UiRect::new(
-                    control_text_left,
-                    select.rect.top,
-                    select.rect.right - 34.0,
-                    select.rect.bottom,
-                ),
-                option.label.clone(),
-                TextStyle::new(style.selected_text, -14.0, 500),
-            )
-            .render_phase(select.phase),
-        );
     }
-
-    root = root.child(
-        UiElement::icon(
-            UiId::owned(format!("{}.chevron", id.as_str())),
-            UiRect::new(
-                select.rect.right - 28.0,
-                select.rect.top + (select.rect.height() - 16.0) / 2.0,
-                select.rect.right - 12.0,
-                select.rect.top + (select.rect.height() + 16.0) / 2.0,
-            ),
-            if open { "chevron-up" } else { "chevron-down" },
-        )
-        .icon_style(IconStyle::new(if open {
-            style.active_icon
-        } else {
-            mix_color(style.icon, style.selected_text, hover)
-        }))
-        .render_phase(select.phase),
-    );
+    root = root.child(chevron(&select, &id, &style, hover, open));
 
     if open {
         root = root.child(render_menu(
@@ -160,6 +96,79 @@ pub(super) fn render_select(cx: ElementRenderCx<'_, '_, '_>, select: Select) -> 
         ));
     }
     root
+}
+
+/// Control fill, border colour and border alpha for the current hover and open state.
+fn control_colors(style: &SelectStyle, hover: f32, open: bool) -> (Color, Color, u8) {
+    let fill = mix_color(style.control_fill, style.control_hover_fill, hover * 0.42);
+    if open {
+        (fill, style.open_border, 0xD8)
+    } else {
+        (
+            fill,
+            mix_color(style.border, style.open_border, hover * 0.28),
+            mix_u8(0x58, 0x88, hover),
+        )
+    }
+}
+
+/// The swatch (when the option has one) and label of the selected option inside the control.
+fn selected_value(
+    select: &Select,
+    id: &UiId,
+    style: &SelectStyle,
+    option: &SelectOption,
+) -> Vec<UiElement> {
+    let mut children = Vec::new();
+    if let Some(swatch) = option.swatch {
+        children.push(render_swatch(
+            UiId::owned(format!("{}.selected.swatch", id.as_str())),
+            UiRect::new(
+                select.rect.left + 12.0,
+                select.rect.top + 10.0,
+                select.rect.left + 30.0,
+                select.rect.bottom - 10.0,
+            ),
+            swatch,
+            style.swatch_border,
+            select.phase,
+        ));
+    }
+    let text_left = select.rect.left + if option.swatch.is_some() { 40.0 } else { 12.0 };
+    children.push(
+        UiElement::text(
+            UiId::owned(format!("{}.selected.label", id.as_str())),
+            UiRect::new(
+                text_left,
+                select.rect.top,
+                select.rect.right - 34.0,
+                select.rect.bottom,
+            ),
+            option.label.clone(),
+            TextStyle::new(style.selected_text, -14.0, 500),
+        )
+        .render_phase(select.phase),
+    );
+    children
+}
+
+fn chevron(select: &Select, id: &UiId, style: &SelectStyle, hover: f32, open: bool) -> UiElement {
+    UiElement::icon(
+        UiId::owned(format!("{}.chevron", id.as_str())),
+        UiRect::new(
+            select.rect.right - 28.0,
+            select.rect.top + (select.rect.height() - 16.0) / 2.0,
+            select.rect.right - 12.0,
+            select.rect.top + (select.rect.height() + 16.0) / 2.0,
+        ),
+        if open { "chevron-up" } else { "chevron-down" },
+    )
+    .icon_style(IconStyle::new(if open {
+        style.active_icon
+    } else {
+        mix_color(style.icon, style.selected_text, hover)
+    }))
+    .render_phase(select.phase)
 }
 
 fn select_semantics(select: &Select, selected: usize, enabled: bool, open: bool) -> Semantics {
@@ -249,6 +258,48 @@ struct MenuPaint<'a> {
     phase: RenderPhase,
 }
 
+fn option_semantics(option: &SelectOption, is_selected: bool) -> Semantics {
+    let mut semantics = Semantics::new(SemanticRole::ListBoxOption)
+        .name(option.label.to_string())
+        .action(SemanticAction::Click);
+    semantics.state.selected = is_selected;
+    semantics
+}
+
+/// The thin accent bar on the left edge of the selected row.
+fn selected_indicator(paint: &MenuPaint<'_>, index: usize, item: UiRect) -> UiElement {
+    UiElement::panel(
+        UiId::owned(format!(
+            "{}.option.{index}.indicator",
+            paint.select_id.as_str()
+        )),
+        UiRect::new(
+            item.left + 2.0,
+            item.top + 10.0,
+            item.left + 4.0,
+            item.bottom - 10.0,
+        ),
+        VisualStyle::filled(paint.style.active_icon).radius(1.0),
+    )
+    .render_phase(paint.phase)
+}
+
+/// The check mark on the right edge of the selected row.
+fn selected_check(paint: &MenuPaint<'_>, index: usize, item: UiRect) -> UiElement {
+    UiElement::icon(
+        UiId::owned(format!("{}.option.{index}.check", paint.select_id.as_str())),
+        UiRect::new(
+            item.right - 27.0,
+            item.top + 11.0,
+            item.right - 11.0,
+            item.bottom - 11.0,
+        ),
+        "check",
+    )
+    .icon_style(IconStyle::new(paint.style.active_icon))
+    .render_phase(paint.phase)
+}
+
 fn render_option(
     paint: &MenuPaint<'_>,
     context: &UiRenderContext<'_>,
@@ -288,13 +339,7 @@ fn render_option(
     )
     .render_phase(paint.phase)
     .interaction(InteractionRole::Button)
-    .semantics({
-        let mut semantics = Semantics::new(SemanticRole::ListBoxOption)
-            .name(option.label.to_string())
-            .action(SemanticAction::Click);
-        semantics.state.selected = is_selected;
-        semantics
-    })
+    .semantics(option_semantics(option, is_selected))
     .event_policy(EventPolicy {
         hover: true,
         press: true,
@@ -309,36 +354,8 @@ fn render_option(
 
     if is_selected {
         option_element = option_element
-            .child(
-                UiElement::panel(
-                    UiId::owned(format!(
-                        "{}.option.{index}.indicator",
-                        paint.select_id.as_str()
-                    )),
-                    UiRect::new(
-                        item.left + 2.0,
-                        item.top + 10.0,
-                        item.left + 4.0,
-                        item.bottom - 10.0,
-                    ),
-                    VisualStyle::filled(paint.style.active_icon).radius(1.0),
-                )
-                .render_phase(paint.phase),
-            )
-            .child(
-                UiElement::icon(
-                    UiId::owned(format!("{}.option.{index}.check", paint.select_id.as_str())),
-                    UiRect::new(
-                        item.right - 27.0,
-                        item.top + 11.0,
-                        item.right - 11.0,
-                        item.bottom - 11.0,
-                    ),
-                    "check",
-                )
-                .icon_style(IconStyle::new(paint.style.active_icon))
-                .render_phase(paint.phase),
-            );
+            .child(selected_indicator(paint, index, item))
+            .child(selected_check(paint, index, item));
     }
 
     if let Some(swatch) = option.swatch {

@@ -92,6 +92,64 @@ fn thumb_length(view: f32, content: f32) -> f32 {
     (view * view / content).max(THUMB_MIN).min(view)
 }
 
+/// The drawn thumb, its wider grab area and the travel length for one axis of `rect`.
+fn thumb_rects(
+    rect: UiRect,
+    extent: f32,
+    max: f32,
+    offset: f32,
+    vertical_axis: bool,
+) -> (UiRect, UiRect, f32) {
+    let view = if vertical_axis {
+        rect.height()
+    } else {
+        rect.width()
+    };
+    let length = thumb_length(view, extent);
+    let travel = view - length;
+    let along = travel * offset / max;
+    let (drawn, grab) = if vertical_axis {
+        let top = rect.top + along;
+        let left = rect.right - THUMB_INSET - THUMB_THICKNESS;
+        (
+            UiRect::new(left, top, left + THUMB_THICKNESS, top + length),
+            UiRect::new(rect.right - THUMB_GRAB, top, rect.right, top + length),
+        )
+    } else {
+        let left = rect.left + along;
+        let top = rect.bottom - THUMB_INSET - THUMB_THICKNESS;
+        (
+            UiRect::new(left, top, left + length, top + THUMB_THICKNESS),
+            UiRect::new(left, rect.bottom - THUMB_GRAB, left + length, rect.bottom),
+        )
+    };
+    (drawn, grab, travel)
+}
+
+/// A thumb is its own target: it keeps the drag, and moves the shared offset.
+fn thumb_element(
+    id: UiId,
+    drawn: UiRect,
+    grab: UiRect,
+    style: VisualStyle,
+    phase: RenderPhase,
+) -> UiElement {
+    UiElement::panel(id, drawn, style)
+        .render_phase(phase)
+        .hit_rect(grab)
+        .interaction(InteractionRole::Custom("scroll-thumb"))
+        .cursor(CursorIcon::Default)
+        .event_policy(EventPolicy {
+            hover: true,
+            press: true,
+            focus: false,
+        })
+        // The drag is the thumb's: what is behind must not also act on it.
+        .on_event(UiEventKind::PointerDown, |cx, _| cx.stop_propagation())
+        .on_event(UiEventKind::PointerDrag, |cx, _| cx.stop_propagation())
+        .on_event(UiEventKind::PointerUp, |cx, _| cx.stop_propagation())
+}
+
 impl From<ScrollView> for Element {
     fn from(value: ScrollView) -> Self {
         let ScrollView {
@@ -145,50 +203,18 @@ impl From<ScrollView> for Element {
                 .radius(THUMB_THICKNESS / 2.0);
             // A thumb is its own target: it keeps the drag, and moves the shared offset.
             let add_thumb = |root: UiElement, name: &str, vertical_axis: bool| {
-                let (view, extent, max, offset) = if vertical_axis {
-                    (rect.height(), content.1, max.1, offset_y)
+                let (extent, max, offset) = if vertical_axis {
+                    (content.1, max.1, offset_y)
                 } else {
-                    (rect.width(), content.0, max.0, offset_x)
+                    (content.0, max.0, offset_x)
                 };
-                let length = thumb_length(view, extent);
-                let travel = view - length;
-                let along = travel * offset / max;
-                let (drawn, grab) = if vertical_axis {
-                    let top = rect.top + along;
-                    let left = rect.right - THUMB_INSET - THUMB_THICKNESS;
-                    (
-                        UiRect::new(left, top, left + THUMB_THICKNESS, top + length),
-                        UiRect::new(rect.right - THUMB_GRAB, top, rect.right, top + length),
-                    )
-                } else {
-                    let left = rect.left + along;
-                    let top = rect.bottom - THUMB_INSET - THUMB_THICKNESS;
-                    (
-                        UiRect::new(left, top, left + length, top + THUMB_THICKNESS),
-                        UiRect::new(left, rect.bottom - THUMB_GRAB, left + length, rect.bottom),
-                    )
-                };
+                let (drawn, grab, travel) = thumb_rects(rect, extent, max, offset, vertical_axis);
                 let thumb_id = UiId::owned(format!("{}.{name}", id.as_str()));
                 cx.context
                     .component_state_mut(&thumb_id, |state: &mut ThumbState| {
                         state.bind(shared.clone(), vertical_axis, max, travel);
                     });
-                root.child(
-                    UiElement::panel(thumb_id, drawn, style)
-                        .render_phase(phase)
-                        .hit_rect(grab)
-                        .interaction(InteractionRole::Custom("scroll-thumb"))
-                        .cursor(CursorIcon::Default)
-                        .event_policy(EventPolicy {
-                            hover: true,
-                            press: true,
-                            focus: false,
-                        })
-                        // The drag is the thumb's: what is behind must not also act on it.
-                        .on_event(UiEventKind::PointerDown, |cx, _| cx.stop_propagation())
-                        .on_event(UiEventKind::PointerDrag, |cx, _| cx.stop_propagation())
-                        .on_event(UiEventKind::PointerUp, |cx, _| cx.stop_propagation()),
-                )
+                root.child(thumb_element(thumb_id, drawn, grab, style, phase))
             };
             if max.0 > 0.0 {
                 root = add_thumb(root, "thumb-x", false);
