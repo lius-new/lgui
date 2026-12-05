@@ -35,6 +35,52 @@ impl HostRuntime {
         scene_structure_changed: bool,
         invalidations: &mut InvalidationSet,
     ) -> (Vec<SceneMutation>, Scene, usize, usize, f32) {
+        let (root_ids, mut mutations) =
+            self.retire_removed_roots(tree, scene_structure_changed, invalidations);
+        let dirty_roots = self.dirty_scene_roots(tree, dirty_sources);
+        let (fast_updated, fast_specs) = self.patch_compositing_specs(
+            tree,
+            compositing_updates,
+            &dirty_roots,
+            &mut mutations,
+            invalidations,
+        );
+        let (reused, compiled) = self.recompile_dirty_roots(
+            tree,
+            &root_ids,
+            &dirty_roots,
+            &fast_updated,
+            &mut mutations,
+            invalidations,
+        );
+        if host_order_changed || self.scene_order != root_ids {
+            mutations.push(SceneMutation::Reorder);
+        }
+        self.scene_order = root_ids;
+        self.recompose_scene(&mutations, &fast_updated);
+        for (source, spec) in fast_specs {
+            let patched = self
+                .composed_scene
+                .patch_compositing_layer_spec(&source, spec);
+            debug_assert!(patched, "retained compositing command must exist");
+        }
+        #[cfg(feature = "diagnostics-timing")]
+        let snapshot_started = Instant::now();
+        let scene = self.composed_scene.clone();
+        #[cfg(feature = "diagnostics-timing")]
+        let snapshot_ms = elapsed_ms(snapshot_started);
+        #[cfg(not(feature = "diagnostics-timing"))]
+        let snapshot_ms = 0.0;
+        (mutations, scene, reused, compiled, snapshot_ms)
+    }
+
+    /// Resolves the current scene roots and drops the retained scenes of roots that vanished.
+    fn retire_removed_roots(
+        &mut self,
+        tree: &HostTree,
+        scene_structure_changed: bool,
+        invalidations: &mut InvalidationSet,
+    ) -> (Vec<HostNodeId>, Vec<SceneMutation>) {
         let retained_order = !scene_structure_changed
             && self.initialized
             && self
@@ -60,7 +106,7 @@ impl HostRuntime {
                 .copied()
                 .collect::<Vec<_>>()
         };
-        let mut mutations = removed
+        let mutations = removed
             .iter()
             .copied()
             .map(SceneMutation::Remove)
@@ -72,7 +118,14 @@ impl HostRuntime {
                 }
             }
         }
+        (root_ids, mutations)
+    }
 
+    fn dirty_scene_roots(
+        &self,
+        tree: &HostTree,
+        dirty_sources: HashSet<UiId>,
+    ) -> HashSet<HostNodeId> {
         let mut dirty_roots = HashSet::new();
         for source in dirty_sources {
             if let Some(owner) = scene_owner_source_for_tree(tree, &source) {
@@ -81,7 +134,18 @@ impl HostRuntime {
                 }
             }
         }
+        dirty_roots
+    }
 
+    /// Applies compositing-layer spec changes in place to roots that need no recompile.
+    fn patch_compositing_specs(
+        &mut self,
+        tree: &HostTree,
+        compositing_updates: HashMap<UiId, CompositingLayerSpec>,
+        dirty_roots: &HashSet<HostNodeId>,
+        mutations: &mut Vec<SceneMutation>,
+        invalidations: &mut InvalidationSet,
+    ) -> (HashSet<HostNodeId>, Vec<(UiId, CompositingLayerSpec)>) {
         let mut fast_updated = HashSet::new();
         let mut fast_specs = Vec::new();
         for (source, spec) in compositing_updates {
@@ -112,10 +176,22 @@ impl HostRuntime {
                 fast_specs.push((source, spec));
             }
         }
+        (fast_updated, fast_specs)
+    }
 
+    /// Recompiles dirty or missing roots; returns the (reused, compiled) root counts.
+    fn recompile_dirty_roots(
+        &mut self,
+        tree: &HostTree,
+        root_ids: &[HostNodeId],
+        dirty_roots: &HashSet<HostNodeId>,
+        fast_updated: &HashSet<HostNodeId>,
+        mutations: &mut Vec<SceneMutation>,
+        invalidations: &mut InvalidationSet,
+    ) -> (usize, usize) {
         let mut reused = 0;
         let mut compiled = 0;
-        for id in &root_ids {
+        for id in root_ids {
             if self.scene.contains_key(id) && !dirty_roots.contains(id) {
                 if !fast_updated.contains(id) {
                     reused += 1;
@@ -155,11 +231,12 @@ impl HostRuntime {
                 }
             }
         }
-        let next_scene_order = root_ids;
-        if host_order_changed || self.scene_order != next_scene_order {
-            mutations.push(SceneMutation::Reorder);
-        }
-        self.scene_order = next_scene_order;
+        (reused, compiled)
+    }
+
+    /// Rebuilds the composed scene wholesale on structural change, otherwise splices only the
+    /// ranges of roots whose commands changed.
+    fn recompose_scene(&mut self, mutations: &[SceneMutation], fast_updated: &HashSet<HostNodeId>) {
         let structural_change = mutations.iter().any(|mutation| {
             matches!(
                 mutation,
@@ -178,53 +255,40 @@ impl HostRuntime {
             }
             self.composed_scene.replace_all(commands);
             self.scene_ranges = ranges;
-        } else {
-            let updated = mutations
-                .iter()
-                .filter_map(|mutation| match mutation {
-                    SceneMutation::Update(id) if !fast_updated.contains(id) => Some(*id),
-                    _ => None,
-                })
-                .collect::<HashSet<_>>();
-            if !updated.is_empty() {
-                let previous_ranges = std::mem::take(&mut self.scene_ranges);
-                let mut next_ranges = HashMap::with_capacity(previous_ranges.len());
-                let mut offset = 0_isize;
-                for id in &self.scene_order {
-                    let (old_start, old_end) = previous_ranges[id];
-                    let start = (old_start as isize + offset) as usize;
-                    let end = (old_end as isize + offset) as usize;
-                    if updated.contains(id) {
-                        let commands = self
-                            .scene
-                            .get(id)
-                            .map(|node| node.commands.clone())
-                            .unwrap_or_default();
-                        let next_end = start + commands.len();
-                        self.composed_scene.replace_range(start..end, commands);
-                        offset += next_end as isize - end as isize;
-                        next_ranges.insert(*id, (start, next_end));
-                    } else {
-                        next_ranges.insert(*id, (start, end));
-                    }
-                }
-                self.scene_ranges = next_ranges;
+            return;
+        }
+        let updated = mutations
+            .iter()
+            .filter_map(|mutation| match mutation {
+                SceneMutation::Update(id) if !fast_updated.contains(id) => Some(*id),
+                _ => None,
+            })
+            .collect::<HashSet<_>>();
+        if updated.is_empty() {
+            return;
+        }
+        let previous_ranges = std::mem::take(&mut self.scene_ranges);
+        let mut next_ranges = HashMap::with_capacity(previous_ranges.len());
+        let mut offset = 0_isize;
+        for id in &self.scene_order {
+            let (old_start, old_end) = previous_ranges[id];
+            let start = (old_start as isize + offset) as usize;
+            let end = (old_end as isize + offset) as usize;
+            if updated.contains(id) {
+                let commands = self
+                    .scene
+                    .get(id)
+                    .map(|node| node.commands.clone())
+                    .unwrap_or_default();
+                let next_end = start + commands.len();
+                self.composed_scene.replace_range(start..end, commands);
+                offset += next_end as isize - end as isize;
+                next_ranges.insert(*id, (start, next_end));
+            } else {
+                next_ranges.insert(*id, (start, end));
             }
         }
-        for (source, spec) in fast_specs {
-            let patched = self
-                .composed_scene
-                .patch_compositing_layer_spec(&source, spec);
-            debug_assert!(patched, "retained compositing command must exist");
-        }
-        #[cfg(feature = "diagnostics-timing")]
-        let snapshot_started = Instant::now();
-        let scene = self.composed_scene.clone();
-        #[cfg(feature = "diagnostics-timing")]
-        let snapshot_ms = elapsed_ms(snapshot_started);
-        #[cfg(not(feature = "diagnostics-timing"))]
-        let snapshot_ms = 0.0;
-        (mutations, scene, reused, compiled, snapshot_ms)
+        self.scene_ranges = next_ranges;
     }
 }
 
