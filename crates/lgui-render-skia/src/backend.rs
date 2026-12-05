@@ -35,7 +35,7 @@ mod support;
 mod text;
 
 pub use cache::{SkiaCache, SkiaCacheStats};
-pub use rasterization::TextRasterization;
+pub use rasterization::{TextRasterization, install_system_rasterization_source};
 pub use software::SkiaSoftwareSurface;
 #[cfg(any(
     feature = "renderer-skia-gl",

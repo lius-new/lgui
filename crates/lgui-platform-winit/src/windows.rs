@@ -729,3 +729,56 @@ impl Drop for StripTarget {
         }
     }
 }
+
+/// How the system smooths text on screen, as the user configured it.
+#[cfg(feature = "renderer-skia")]
+pub(crate) fn system_text_rasterization() -> lgui_render_skia::TextRasterization {
+    use lgui_render_skia::TextRasterization;
+
+    const SPI_GETFONTSMOOTHING: u32 = 74;
+    const SPI_GETFONTSMOOTHINGTYPE: u32 = 0x200A;
+    const SPI_GETFONTSMOOTHINGORIENTATION: u32 = 0x2012;
+    const FE_FONTSMOOTHINGCLEARTYPE: u32 = 2;
+    const FE_FONTSMOOTHINGORIENTATIONBGR: u32 = 0;
+    const FE_FONTSMOOTHINGORIENTATIONRGB: u32 = 1;
+
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn SystemParametersInfoW(action: u32, param: u32, value: *mut c_void, update: u32) -> i32;
+    }
+
+    let (mut enabled, mut kind, mut orientation) = (0i32, 0u32, u32::MAX);
+    // Each GET writes exactly the documented scalar type. No settings are changed.
+    let read =
+        |action: u32, value: *mut c_void| unsafe { SystemParametersInfoW(action, 0, value, 0) };
+    if read(SPI_GETFONTSMOOTHING, (&mut enabled as *mut i32).cast()) == 0
+        || enabled == 0
+        || read(SPI_GETFONTSMOOTHINGTYPE, (&mut kind as *mut u32).cast()) == 0
+        || kind != FE_FONTSMOOTHINGCLEARTYPE
+        || read(
+            SPI_GETFONTSMOOTHINGORIENTATION,
+            (&mut orientation as *mut u32).cast(),
+        ) == 0
+    {
+        return TextRasterization::Grayscale;
+    }
+    match orientation {
+        FE_FONTSMOOTHINGORIENTATIONRGB => TextRasterization::LcdRgb,
+        FE_FONTSMOOTHINGORIENTATIONBGR => TextRasterization::LcdBgr,
+        _ => TextRasterization::Grayscale,
+    }
+}
+
+#[cfg(all(test, feature = "renderer-skia"))]
+mod system_rasterization_tests {
+    #[test]
+    fn reading_the_system_smoothing_preference_yields_a_mode() {
+        // Whatever the machine is configured with, the query must complete and
+        // map to one of the three raster modes.
+        use lgui_render_skia::TextRasterization::{Grayscale, LcdBgr, LcdRgb};
+        assert!(matches!(
+            super::system_text_rasterization(),
+            Grayscale | LcdRgb | LcdBgr
+        ));
+    }
+}

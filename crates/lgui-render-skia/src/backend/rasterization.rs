@@ -124,48 +124,21 @@ impl TextRasterization {
     }
 }
 
-#[cfg(target_os = "windows")]
-fn system_rasterization() -> TextRasterization {
-    use windows_sys::Win32::UI::WindowsAndMessaging::{
-        FE_FONTSMOOTHINGCLEARTYPE, FE_FONTSMOOTHINGORIENTATIONBGR, FE_FONTSMOOTHINGORIENTATIONRGB,
-        SPI_GETFONTSMOOTHING, SPI_GETFONTSMOOTHINGORIENTATION, SPI_GETFONTSMOOTHINGTYPE,
-        SystemParametersInfoW,
-    };
-    let (mut enabled, mut kind, mut orientation) = (0i32, 0u32, u32::MAX);
-    // Each GET writes exactly the documented scalar type. No settings are changed.
-    unsafe {
-        if SystemParametersInfoW(
-            SPI_GETFONTSMOOTHING,
-            0,
-            (&mut enabled as *mut i32).cast(),
-            0,
-        ) == 0
-            || enabled == 0
-            || SystemParametersInfoW(
-                SPI_GETFONTSMOOTHINGTYPE,
-                0,
-                (&mut kind as *mut u32).cast(),
-                0,
-            ) == 0
-            || kind != FE_FONTSMOOTHINGCLEARTYPE
-            || SystemParametersInfoW(
-                SPI_GETFONTSMOOTHINGORIENTATION,
-                0,
-                (&mut orientation as *mut u32).cast(),
-                0,
-            ) == 0
-        {
-            return TextRasterization::Grayscale;
-        }
-    }
-    match orientation {
-        FE_FONTSMOOTHINGORIENTATIONRGB => TextRasterization::LcdRgb,
-        FE_FONTSMOOTHINGORIENTATIONBGR => TextRasterization::LcdBgr,
-        _ => TextRasterization::Grayscale,
-    }
+type SystemSource = fn() -> TextRasterization;
+
+static SYSTEM_SOURCE: std::sync::OnceLock<SystemSource> = std::sync::OnceLock::new();
+
+/// Installs the platform's way of reading the user's text smoothing preference.
+///
+/// This crate is portable and holds no window-system code, so the platform adapter
+/// that knows the answer registers it once at startup. Without a source every
+/// target is drawn with grayscale text. A second registration is ignored.
+pub fn install_system_rasterization_source(source: SystemSource) {
+    let _ = SYSTEM_SOURCE.set(source);
 }
 
-#[cfg(not(target_os = "windows"))]
 fn system_rasterization() -> TextRasterization {
-    TextRasterization::Grayscale
+    SYSTEM_SOURCE
+        .get()
+        .map_or(TextRasterization::Grayscale, |source| source())
 }

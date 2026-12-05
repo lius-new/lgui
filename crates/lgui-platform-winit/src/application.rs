@@ -113,6 +113,10 @@ impl ApplicationBackend for WinitApplication {
         #[cfg(all(feature = "notifications-win32", target_os = "windows"))]
         lgui_platform_win32::install_notification_service(&context)
             .map_err(|error| WinitApplicationError(error.to_string()))?;
+        #[cfg(all(feature = "renderer-skia", target_os = "windows"))]
+        lgui_render_skia::install_system_rasterization_source(
+            super::winit_windows::system_text_rasterization,
+        );
         #[cfg(feature = "renderer-skia")]
         let _text_environment = lgui_core::backend::install_text_environment(
             &context,
