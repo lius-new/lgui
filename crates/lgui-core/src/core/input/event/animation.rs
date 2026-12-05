@@ -62,8 +62,13 @@ fn apply_event_to_animations(
             set_node_animation_targets(tree, animations, hit.id, AnimProperty::Focus, true)
         }
         UiEvent::PointerLeft { previous: Some(id) } => {
-            let hover =
-                set_node_animation_targets(tree, animations, id.clone(), AnimProperty::Hover, false);
+            let hover = set_node_animation_targets(
+                tree,
+                animations,
+                id.clone(),
+                AnimProperty::Hover,
+                false,
+            );
             let pressed =
                 set_node_animation_targets(tree, animations, id, AnimProperty::Pressed, false);
             hover | pressed

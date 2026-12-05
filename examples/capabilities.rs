@@ -14,6 +14,93 @@ fn label(rect: UiRect, value: impl Into<String>) -> Element {
     )
     .into()
 }
+/// Status row docked at the bottom; its button toggles the floating content.
+fn footer(toggle: State<bool>) -> Element {
+    flex(UiRect::new(0.0, 0.0, 928.0, 32.0), Axis::Horizontal)
+        .gap(10.0)
+        .align(Align::Center)
+        .content((
+            badge(UiRect::new(0.0, 0.0, 120.0, 28.0), "Status: ready", None),
+            progress_ring(
+                UiRect::new(0.0, 0.0, 28.0, 28.0),
+                Some(0.7),
+                Color(0x58CCAE),
+            ),
+            progress_ring(UiRect::new(0.0, 0.0, 28.0, 28.0), None, Color(0x72B5FF)),
+            icon_button(
+                UiRect::new(0.0, 0.0, 36.0, 28.0),
+                String::from("copy"),
+                "Toggle floating content",
+            )
+            .public_id("toggle")
+            .on_click(move || toggle.update(|v| *v = !*v)),
+            label(
+                UiRect::new(0.0, 0.0, 460.0, 28.0),
+                "Drag splitter · scroll lists · expand tree · switch tabs",
+            ),
+        ))
+        .into()
+}
+
+fn tree_page(
+    body: UiRect,
+    expanded: State<BTreeSet<Arc<str>>>,
+    selected: State<Option<Arc<str>>>,
+    offset: State<f32>,
+) -> Element {
+    tree_view(
+        body,
+        vec![
+            TreeNode::new("src", "src")
+                .child(TreeNode::new("main", "main.rs"))
+                .child(TreeNode::new("lib", "lib.rs")),
+            TreeNode::new("docs", "docs").child(TreeNode::new("api", "API.md")),
+        ]
+        .into(),
+        expanded,
+        selected,
+        offset,
+    )
+}
+
+fn variable_page(body: UiRect, offset: State<f32>) -> Element {
+    virtual_list(
+        body,
+        Arc::new(RowHeights::variable(
+            (0..10_000).map(|i| if i % 3 == 0 { 42.0 } else { 24.0 }),
+        )),
+        offset,
+        |i, row| label(row, format!("Variable row {i}")),
+    )
+}
+
+/// Anchored popover that closes on Escape or an outside click.
+fn floating_overlay(visible: bool, close: State<bool>, outside: State<bool>) -> Element {
+    presence(
+        UiRect::new(0.0, 0.0, 280.0, 92.0),
+        visible,
+        VisibilityTransition::default(),
+        group(UiRect::new(0.0, 0.0, 280.0, 92.0))
+            .semantics(Semantics::new(SemanticRole::Group).name("Floating status content"))
+            .child(badge(
+                UiRect::new(8.0, 8.0, 272.0, 40.0),
+                "Anchor / flip / transition",
+                Some(Color(0x58CCAE)),
+            ))
+            .child(label(
+                UiRect::new(8.0, 44.0, 272.0, 84.0),
+                "Escape or click outside to close",
+            )),
+    )
+    .public_id("floating")
+    .position(Position::anchor("toggle", AnchorSide::Top))
+    .z_index(10)
+    .focus_scope()
+    .on_close_requested(move |_| close.set(false))
+    .on_outside_pointer(move |_, _, _| outside.set(false))
+    .into()
+}
+
 fn app(cx: &mut RenderCx<'_, '_>) -> Element {
     let input = cx.state(TextInputModel::new("Edit me — 中文 / 👩‍💻"));
     let multiline = cx.state(TextInputModel::new(
@@ -42,29 +129,7 @@ fn app(cx: &mut RenderCx<'_, '_>) -> Element {
         )
         .dock(DockSide::Top),
     );
-    let footer = flex(UiRect::new(0.0, 0.0, 928.0, 32.0), Axis::Horizontal)
-        .gap(10.0)
-        .align(Align::Center)
-        .content((
-            badge(UiRect::new(0.0, 0.0, 120.0, 28.0), "Status: ready", None),
-            progress_ring(
-                UiRect::new(0.0, 0.0, 28.0, 28.0),
-                Some(0.7),
-                Color(0x58CCAE),
-            ),
-            progress_ring(UiRect::new(0.0, 0.0, 28.0, 28.0), None, Color(0x72B5FF)),
-            icon_button(
-                UiRect::new(0.0, 0.0, 36.0, 28.0),
-                String::from("copy"),
-                "Toggle floating content",
-            )
-            .public_id("toggle")
-            .on_click(move || toggle.update(|v| *v = !*v)),
-            label(
-                UiRect::new(0.0, 0.0, 460.0, 28.0),
-                "Drag splitter · scroll lists · expand tree · switch tabs",
-            ),
-        ));
+    let footer = footer(toggle);
     root = root.child(Element::from(footer).dock(DockSide::Bottom));
     let body = split(
         UiRect::new(16.0, 60.0, 944.0, 660.0),
@@ -95,29 +160,9 @@ fn app(cx: &mut RenderCx<'_, '_>) -> Element {
                     tab,
                     move |i, body| {
                         if i == 0 {
-                            tree_view(
-                                body,
-                                vec![
-                                    TreeNode::new("src", "src")
-                                        .child(TreeNode::new("main", "main.rs"))
-                                        .child(TreeNode::new("lib", "lib.rs")),
-                                    TreeNode::new("docs", "docs")
-                                        .child(TreeNode::new("api", "API.md")),
-                                ]
-                                .into(),
-                                expanded,
-                                selected,
-                                tree_offset,
-                            )
+                            tree_page(body, expanded, selected, tree_offset)
                         } else {
-                            virtual_list(
-                                body,
-                                Arc::new(RowHeights::variable(
-                                    (0..10_000).map(|i| if i % 3 == 0 { 42.0 } else { 24.0 }),
-                                )),
-                                variable_offset,
-                                |i, row| label(row, format!("Variable row {i}")),
-                            )
+                            variable_page(body, variable_offset)
                         }
                     },
                 )
@@ -134,29 +179,7 @@ fn app(cx: &mut RenderCx<'_, '_>) -> Element {
         },
     );
     root = root.child(body.dock(DockSide::Fill));
-    let overlay = presence(
-        UiRect::new(0.0, 0.0, 280.0, 92.0),
-        visible.get(),
-        VisibilityTransition::default(),
-        group(UiRect::new(0.0, 0.0, 280.0, 92.0))
-            .semantics(Semantics::new(SemanticRole::Group).name("Floating status content"))
-            .child(badge(
-                UiRect::new(8.0, 8.0, 272.0, 40.0),
-                "Anchor / flip / transition",
-                Some(Color(0x58CCAE)),
-            ))
-            .child(label(
-                UiRect::new(8.0, 44.0, 272.0, 84.0),
-                "Escape or click outside to close",
-            )),
-    )
-    .public_id("floating")
-    .position(Position::anchor("toggle", AnchorSide::Top))
-    .z_index(10)
-    .focus_scope()
-    .on_close_requested(move |_| close.set(false))
-    .on_outside_pointer(move |_, _, _| outside.set(false));
-    root.child(overlay)
+    root.child(floating_overlay(visible.get(), close, outside))
 }
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     Application::with_backend(WinitApplication::new(GraphicsPreference::Auto))

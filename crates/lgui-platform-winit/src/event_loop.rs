@@ -321,6 +321,27 @@ impl WinitHost {
             })
     }
 
+    /// This window's share of the cache budget, split across the open windows plus itself.
+    fn renderer_budget(&self) -> usize {
+        self.context
+            .memory()
+            .options()
+            .budget
+            .cache_bytes
+            .checked_div(self.windows.len().saturating_add(1))
+            .unwrap_or(0)
+    }
+
+    /// Whether the owner is hidden or itself suppressed, which hides a new owned window too.
+    fn owner_suppressed(&self, options: &WindowOptions) -> bool {
+        options.owner.as_ref().is_some_and(|owner| {
+            self.ids
+                .get(owner)
+                .and_then(|native| self.windows.get(native))
+                .is_some_and(|owner| !owner.visible || owner.owner_suppressed)
+        })
+    }
+
     /// A session wired to the task spawner and to wake window `id` from other threads.
     fn new_session(&self, id: &WindowId) -> UiSession {
         let mut session = UiSession::new();
@@ -375,14 +396,7 @@ impl WinitHost {
             &window,
             self.proxy.clone(),
         );
-        let renderer_budget = self
-            .context
-            .memory()
-            .options()
-            .budget
-            .cache_bytes
-            .checked_div(self.windows.len().saturating_add(1))
-            .unwrap_or(0);
+        let renderer_budget = self.renderer_budget();
         let mut renderer = create_renderer(
             self.preference,
             &self.soft_context,
@@ -395,12 +409,7 @@ impl WinitHost {
         let memory_instance = self.context.memory().next_instance_id();
         let session = self.new_session(&id);
         let visible = options.visible;
-        let owner_suppressed = options.owner.as_ref().is_some_and(|owner| {
-            self.ids
-                .get(owner)
-                .and_then(|native| self.windows.get(native))
-                .is_some_and(|owner| !owner.visible || owner.owner_suppressed)
-        });
+        let owner_suppressed = self.owner_suppressed(&options);
         let native_id = window.id();
         let recovery = renderer_recovery_state(&renderer);
         self.ids.insert(id.clone(), native_id);
