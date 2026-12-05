@@ -532,7 +532,11 @@ mod pinned_row_tests {
         let bounds = UiRect::new(0.0, 0.0, window, 220.0);
         let mut scene = Scene::new();
         scene.push(fill("window", bounds, Color(0x000000)));
-        scene.push(fill("sidebar", UiRect::new(left, top - 8.0, right, 220.0), BG));
+        scene.push(fill(
+            "sidebar",
+            UiRect::new(left, top - 8.0, right, 220.0),
+            BG,
+        ));
         if with_content {
             let mut rows = Vec::new();
             let mut y = top - 13.0; // a scroll offset that is not a whole row
@@ -602,7 +606,14 @@ mod pinned_row_tests {
 
     /// The most the rows of the pinned area differ from a drawing without the rows beneath,
     /// away from the pinned names, and the physical rows where that happens.
-    fn leak(scale_factor: f32, left: f32, right: f32, top: f32, window: f32, banded: bool) -> (u8, Vec<i32>) {
+    fn leak(
+        scale_factor: f32,
+        left: f32,
+        right: f32,
+        top: f32,
+        window: f32,
+        banded: bool,
+    ) -> (u8, Vec<i32>) {
         let scale = UiScale::new(scale_factor);
         let (with, bounds) = scene(left, right, top, window, true);
         let (without, _) = scene(left, right, top, window, false);

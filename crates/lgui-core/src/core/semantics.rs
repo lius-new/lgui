@@ -309,7 +309,10 @@ impl SemanticNode {
         for related in [labelled_by, described_by, controls, owns] {
             related.hash(&mut hasher);
         }
-        selection.as_ref().map(|range| (range.start, range.end)).hash(&mut hasher);
+        selection
+            .as_ref()
+            .map(|range| (range.start, range.end))
+            .hash(&mut hasher);
         character_count.hash(&mut hasher);
         hasher.finish()
     }

@@ -221,7 +221,8 @@ impl ComponentTree {
     /// Marks what the viewport's size affects, instead of every component: those that
     /// read it, and the roots, which hand it down as props.
     pub fn mark_viewport_dependents_dirty(&self) {
-        let dependents: Vec<ComponentId> = self.viewport_dependents.borrow().iter().copied().collect();
+        let dependents: Vec<ComponentId> =
+            self.viewport_dependents.borrow().iter().copied().collect();
         let roots: Vec<ComponentId> = self
             .slots
             .borrow()

@@ -215,15 +215,18 @@ impl LayoutRuntime {
 
         for id in &candidate_ids {
             // Writing a node copies it when the host still shares it, so only write a difference.
-            let unchanged = tree.node(id).zip(self.outputs.get(id)).is_some_and(|(node, output)| {
-                node.layout_rect == output.layout_rect
-                    && node.hit_rect == output.hit_rect
-                    && node.paint_bounds == output.paint_bounds
-                    && node.clip_rect == output.clip
-                    && node.position_origin == output.origin
-                    && node.display_text == output.display
-                    && node.overflow_hidden == output.overflow_hidden
-            });
+            let unchanged =
+                tree.node(id)
+                    .zip(self.outputs.get(id))
+                    .is_some_and(|(node, output)| {
+                        node.layout_rect == output.layout_rect
+                            && node.hit_rect == output.hit_rect
+                            && node.paint_bounds == output.paint_bounds
+                            && node.clip_rect == output.clip
+                            && node.position_origin == output.origin
+                            && node.display_text == output.display
+                            && node.overflow_hidden == output.overflow_hidden
+                    });
             if unchanged {
                 continue;
             }

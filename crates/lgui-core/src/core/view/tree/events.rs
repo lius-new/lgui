@@ -219,7 +219,11 @@ impl HostTree {
         (x, y)
     }
 
-    pub fn handler_event(&self, target: &UiId, mut payload: UiEventPayload) -> Option<UiHandlerEvent> {
+    pub fn handler_event(
+        &self,
+        target: &UiId,
+        mut payload: UiEventPayload,
+    ) -> Option<UiHandlerEvent> {
         let node = self.node(target)?;
         let kind = payload.kind();
         let space_origin = self.local_space_origin(node);
