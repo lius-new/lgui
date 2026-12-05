@@ -140,6 +140,16 @@ pub(super) struct HostNode {
     pub(super) node: std::sync::Arc<UiNode>,
 }
 
+impl HostNode {
+    /// Marks the node mounted and adopts the tree node's kind, layout bounds and shared Arc.
+    pub(super) fn mount(&mut self, node: &std::sync::Arc<UiNode>) {
+        self.mounted = true;
+        self.kind = node.kind.clone();
+        self.layout_bounds = node.layout_rect;
+        self.node = std::sync::Arc::clone(node);
+    }
+}
+
 pub(super) struct HostSlot {
     pub(super) generation: u32,
     pub(super) node: Option<HostNode>,

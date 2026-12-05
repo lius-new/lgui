@@ -66,46 +66,13 @@ impl HostRuntime {
         let node_patch_started = Instant::now();
         self.remove_changed_nodes(&changes, kind_changed_sources, invalidations, &mut scratch);
 
-        let initializing = !self.initialized;
-        let changed_nodes = if initializing {
-            tree.nodes().iter().collect()
-        } else {
-            tree.changed_nodes(&changes.changed)
-        };
-        for node in &changed_nodes {
-            if !self.sources.contains_key(&node.id) {
-                let id = self.allocate(node.id.clone());
-                self.sources.insert(node.id.clone(), id);
-            }
-        }
-
-        let order_changed = if changes.structure_changed || !self.initialized {
-            let next_order = tree
-                .nodes()
-                .iter()
-                .map(|node| self.sources[&node.id])
-                .collect::<Vec<_>>();
-            let changed = self.initialized && self.paint_order != next_order;
-            self.paint_order = next_order;
-            changed
-        } else {
-            false
-        };
+        let changed_nodes = self.allocate_changed_nodes(tree, &changes);
+        let order_changed = self.refresh_paint_order(tree, &changes);
 
         for node in &changed_nodes {
             self.patch_node(tree, interaction, node, &visibility_sources, &mut scratch);
         }
-        // A node that did not change keeps the `Arc` of the frame it last changed in, while the tree
-        // replaced it with an equal node every frame. Pointing the runtime at the tree's copy frees
-        // the older one, so each node is held once instead of twice.
-        for node in tree.nodes() {
-            if let Some(&id) = self.sources.get(&node.id) {
-                let slot = self.node_mut(id);
-                if !std::sync::Arc::ptr_eq(&slot.node, node) {
-                    slot.node = std::sync::Arc::clone(node);
-                }
-            }
-        }
+        self.share_tree_nodes(tree);
         #[cfg(feature = "diagnostics-timing")]
         let node_patch_ms = elapsed_ms(node_patch_started);
         #[cfg(feature = "diagnostics-timing")]
@@ -165,6 +132,59 @@ impl HostRuntime {
                 damage_ms,
                 finalize_ms,
             },
+        }
+    }
+
+    /// Returns the nodes to patch (all of them on the first commit) after giving each a host id.
+    fn allocate_changed_nodes<'a>(
+        &mut self,
+        tree: &'a HostTree,
+        changes: &crate::core::ProjectionChanges,
+    ) -> Vec<&'a std::sync::Arc<crate::core::UiNode>> {
+        let changed_nodes = if self.initialized {
+            tree.changed_nodes(&changes.changed)
+        } else {
+            tree.nodes().iter().collect()
+        };
+        for node in &changed_nodes {
+            if !self.sources.contains_key(&node.id) {
+                let id = self.allocate(node.id.clone());
+                self.sources.insert(node.id.clone(), id);
+            }
+        }
+        changed_nodes
+    }
+
+    /// Recomputes the paint order when the structure changed; returns whether it differs.
+    fn refresh_paint_order(
+        &mut self,
+        tree: &HostTree,
+        changes: &crate::core::ProjectionChanges,
+    ) -> bool {
+        if !changes.structure_changed && self.initialized {
+            return false;
+        }
+        let next_order = tree
+            .nodes()
+            .iter()
+            .map(|node| self.sources[&node.id])
+            .collect::<Vec<_>>();
+        let changed = self.initialized && self.paint_order != next_order;
+        self.paint_order = next_order;
+        changed
+    }
+
+    /// A node that did not change keeps the `Arc` of the frame it last changed in, while the tree
+    /// replaced it with an equal node every frame. Pointing the runtime at the tree's copy frees
+    /// the older one, so each node is held once instead of twice.
+    fn share_tree_nodes(&mut self, tree: &HostTree) {
+        for node in tree.nodes() {
+            if let Some(&id) = self.sources.get(&node.id) {
+                let slot = self.node_mut(id);
+                if !std::sync::Arc::ptr_eq(&slot.node, node) {
+                    slot.node = std::sync::Arc::clone(node);
+                }
+            }
         }
     }
 
@@ -318,6 +338,13 @@ impl HostRuntime {
             && compositing_spec_only_changed(&existing.node, node)
             && !tree.has_shadow_ancestor(&node.id);
 
+        let props = |kind| HostMutation::UpdateProps {
+            id,
+            source: node.id.clone(),
+            kind,
+            old_bounds: old_paint,
+            new_bounds: next_paint,
+        };
         if !was_mounted {
             scratch.mutations.push(HostMutation::InsertNode {
                 id,
@@ -326,25 +353,13 @@ impl HostRuntime {
             });
         } else {
             if old_layout != node.layout_rect || old_paint != next_paint {
-                scratch.mutations.push(HostMutation::UpdateProps {
-                    id,
-                    source: node.id.clone(),
-                    kind: HostUpdateKind::Layout,
-                    old_bounds: old_paint,
-                    new_bounds: next_paint,
-                });
+                scratch.mutations.push(props(HostUpdateKind::Layout));
                 if !compositing_only {
                     scratch.dirty_scene_sources.insert(node.id.clone());
                 }
             }
             if paint_props_changed(&existing.node, node) || visibility_sources.contains(&node.id) {
-                scratch.mutations.push(HostMutation::UpdateProps {
-                    id,
-                    source: node.id.clone(),
-                    kind: HostUpdateKind::Paint,
-                    old_bounds: old_paint,
-                    new_bounds: next_paint,
-                });
+                scratch.mutations.push(props(HostUpdateKind::Paint));
                 if compositing_only {
                     scratch.compositing_updates.insert(
                         node.id.clone(),
@@ -355,13 +370,7 @@ impl HostRuntime {
                 }
             }
             if old_interaction != flags {
-                scratch.mutations.push(HostMutation::UpdateProps {
-                    id,
-                    source: node.id.clone(),
-                    kind: HostUpdateKind::Interaction,
-                    old_bounds: old_paint,
-                    new_bounds: next_paint,
-                });
+                scratch.mutations.push(props(HostUpdateKind::Interaction));
             }
             if old_parent != parent || old_children != children {
                 let bounds = child_structure_damage(
@@ -386,13 +395,10 @@ impl HostRuntime {
 
         let current = self.node_mut(id);
         current.parent = parent;
-        current.mounted = true;
         current.children = children;
-        current.kind = node.kind.clone();
-        current.layout_bounds = node.layout_rect;
-        current.paint_bounds = layout_paint;
         current.interaction = flags;
-        current.node = std::sync::Arc::clone(node);
+        current.paint_bounds = layout_paint;
+        current.mount(node);
     }
 
     pub fn clear(&mut self) {
