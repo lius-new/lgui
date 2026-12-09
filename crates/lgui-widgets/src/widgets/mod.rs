@@ -1,4 +1,5 @@
 mod button;
+mod caret_blink;
 #[cfg(test)]
 mod capabilities_test;
 mod checkbox;
@@ -25,6 +26,7 @@ pub use controls::{
 pub use text_input::{TextClipboard, TextInput, TextInputModel, multiline_input, text_input};
 
 pub use button::{Button, ButtonStyle, button};
+pub use caret_blink::{CARET_BLINK_INTERVAL_MS, blinking_caret, caret_activity};
 pub use checkbox::{
     Checkbox, CheckboxChangeHandler, CheckboxStyle, IntoCheckboxChangeHandler, checkbox,
 };

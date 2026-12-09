@@ -906,11 +906,12 @@ impl InputPaint {
             && let Some(rect) = caret_rect(m, measured.as_ref(), bounds, text_style, mode)
         {
             caret = Some(rect);
-            content = content.child(UiElement::panel(
-                cx.auto_id(),
-                UiRect::new(rect.left, rect.top, rect.left + 1.0, rect.bottom),
+            let bar = UiRect::new(rect.left, rect.top, rect.left + 1.0, rect.bottom);
+            content = content.child(cx.compile(super::caret_blink::blinking_caret(
+                bar,
                 VisualStyle::filled(self.caret_color.unwrap_or(tokens.colors.accent)),
-            ));
+                super::caret_blink::caret_activity(bar),
+            )));
         }
         (content, caret)
     }
