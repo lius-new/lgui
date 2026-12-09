@@ -415,6 +415,7 @@ fn hash_text_style(style: &TextStyle, hasher: &mut DefaultHasher) {
     style.weight.hash(hasher);
     style.font_slant.hash(hasher);
     normalized_f32_bits(style.tracking).hash(hasher);
+    style.features.hash(hasher);
     style.align.hash(hasher);
     style.alpha.hash(hasher);
 }

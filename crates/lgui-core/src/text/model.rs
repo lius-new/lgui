@@ -108,6 +108,7 @@ impl<'a> TextLayoutRequest<'a> {
         request.align = style.align;
         request.vertical_align = style.vertical_align;
         request.font_families = style.font_families;
+        request.features = style.features;
         if style.wrap == crate::core::TextWrap::Words {
             request.max_lines = None;
         }

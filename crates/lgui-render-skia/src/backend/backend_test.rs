@@ -850,6 +850,25 @@ fn scene_text_layout_uses_the_style_font_families() {
 }
 
 #[test]
+fn scene_text_layout_uses_the_style_font_features() {
+    static NO_LIGATURES: &[lgui_core::text::TextFeature<'static>] = &[
+        lgui_core::text::TextFeature {
+            name: "liga",
+            value: 0,
+        },
+        lgui_core::text::TextFeature {
+            name: "calt",
+            value: 0,
+        },
+    ];
+    let style = TextStyle::new(Color::WHITE, 12.0, 400).features(NO_LIGATURES);
+    let request = cache::scene_text_layout_request("??", UiRect::new(0.0, 0.0, 200.0, 24.0), style);
+
+    assert_eq!(request.features, NO_LIGATURES);
+    assert_ne!(style, TextStyle::new(Color::WHITE, 12.0, 400));
+}
+
+#[test]
 fn scene_text_layout_uses_the_style_font_slant() {
     let style = TextStyle::new(Color::WHITE, 12.0, 400).italic();
     let request =

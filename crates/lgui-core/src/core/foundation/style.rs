@@ -9,7 +9,7 @@ impl Color {
 use std::hash::{Hash, Hasher};
 
 use super::geometry::normalized_f32_bits;
-use crate::text::{TextFontSlant, TextVerticalAlign};
+use crate::text::{TextFeature, TextFontSlant, TextVerticalAlign};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ImageFit {
@@ -71,6 +71,8 @@ pub struct TextStyle {
     pub font_slant: TextFontSlant,
     pub font_families: &'static [&'static str],
     pub tracking: f32,
+    /// OpenType features applied to the whole text, e.g. `liga` set to 0.
+    pub features: &'static [TextFeature<'static>],
     pub align: TextAlign,
     pub vertical_align: TextVerticalAlign,
     pub wrap: TextWrap,
@@ -86,6 +88,7 @@ impl TextStyle {
             font_slant: TextFontSlant::Upright,
             font_families: &[],
             tracking: 0.0,
+            features: &[],
             align: TextAlign::Left,
             vertical_align: TextVerticalAlign::CapCenter,
             wrap: TextWrap::None,
@@ -130,6 +133,13 @@ impl TextStyle {
         self
     }
 
+    /// Sets OpenType features for the text. Turning `liga` and `calt` off keeps
+    /// a monospace face from joining neighbouring characters into ligatures.
+    pub const fn features(mut self, features: &'static [TextFeature<'static>]) -> Self {
+        self.features = features;
+        self
+    }
+
     pub const fn alpha(mut self, alpha: u8) -> Self {
         self.alpha = alpha;
         self
@@ -146,6 +156,7 @@ impl Hash for TextStyle {
         self.font_slant.hash(state);
         self.font_families.hash(state);
         normalized_f32_bits(self.tracking).hash(state);
+        self.features.hash(state);
         self.align.hash(state);
         self.vertical_align.hash(state);
         self.wrap.hash(state);
