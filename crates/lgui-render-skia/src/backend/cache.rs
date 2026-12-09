@@ -168,7 +168,8 @@ impl SkiaCache {
             self.text_rendering,
         );
         paragraph.layout(rect.width().max(1.0));
-        let shaped = ShapedText::from_paragraph(&mut paragraph, rect, style.vertical_align);
+        let heights = primary_visual_heights(&mut self.fonts, &request);
+        let shaped = ShapedText::from_paragraph(&mut paragraph, rect, style.vertical_align, heights);
         drop(paragraph);
         shaped.paint(canvas, rect, paint_color);
         let bytes = shaped.estimated_bytes().saturating_add(text.len());
@@ -524,7 +525,7 @@ pub(super) fn paint_cached_paragraph(
     paragraph: &Paragraph,
     vertical_align: lgui_core::text::TextVerticalAlign,
 ) {
-    let y = rect.top + vertical_align_offset(paragraph, rect, vertical_align);
+    let y = rect.top + vertical_align_offset(paragraph, rect, vertical_align, None);
     canvas.save();
     canvas.clip_rect(sk_rect(rect), None, true);
     paragraph.paint(canvas, (rect.left, y));
@@ -553,8 +554,9 @@ impl ShapedText {
         paragraph: &mut Paragraph,
         rect: UiRect,
         vertical_align: lgui_core::text::TextVerticalAlign,
+        heights: Option<VisualHeights>,
     ) -> Self {
-        let y_offset = vertical_align_offset(paragraph, rect, vertical_align);
+        let y_offset = vertical_align_offset(paragraph, rect, vertical_align, heights);
         let mut runs = Vec::new();
         paragraph.visit(|_line, info| {
             let Some(info) = info else {
@@ -596,7 +598,7 @@ impl ShapedText {
                 run.positions.as_slice(),
                 (
                     rect.left + run.origin.x,
-                    rect.top + self.y_offset + run.origin.y,
+                    snap_to_device_y(canvas, rect.top + self.y_offset + run.origin.y),
                 ),
                 &run.font,
                 &paint,
@@ -604,4 +606,20 @@ impl ShapedText {
         }
         canvas.restore();
     }
+}
+
+/// Moves a baseline to a whole device pixel.
+///
+/// Skia puts a glyph baseline on a whole pixel itself, so a baseline that sits
+/// near a pixel boundary can land a row higher or lower depending on rounding
+/// noise. Settling it here, at the scale the text is drawn at, makes the same
+/// style land on the same row at every zoom level and position.
+fn snap_to_device_y(canvas: &Canvas, y: f32) -> f32 {
+    let matrix = canvas.local_to_device_as_3x3();
+    let (scale, translate) = (matrix.scale_y(), matrix.translate_y());
+    if matrix.skew_x() != 0.0 || matrix.skew_y() != 0.0 || !scale.is_finite() || scale.abs() < 1e-3
+    {
+        return y;
+    }
+    ((y * scale + translate).round() - translate) / scale
 }

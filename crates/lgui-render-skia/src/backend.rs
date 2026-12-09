@@ -15,6 +15,7 @@ use lgui_core::core::{
 use lgui_render_api::{FrameInfo, GraphicsPreference, MemoryPressure};
 use skia_safe::textlayout::{
     FontCollection, Paragraph, ParagraphBuilder, ParagraphStyle, RectHeightStyle, RectWidthStyle,
+    StrutStyle,
     TextAlign as SkTextAlign, TextDirection as SkTextDirection, TextStyle as SkTextStyle,
     TypefaceFontProvider,
 };

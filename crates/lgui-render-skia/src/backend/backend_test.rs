@@ -1006,10 +1006,17 @@ fn optimized_geometry_preserves_native_carets_and_measurement() {
         let layout = TextSystem::layout(&SkiaTextSystem, &request).unwrap();
         let boundaries = char_utf16_boundaries(source);
         SKIA_TEXT_FONTS.with(|fonts| {
-            let mut paragraph = build_skia_paragraph(&request, fonts.borrow().clone(), None);
+            let mut collection = fonts.borrow().clone();
+            let heights = primary_visual_heights(&mut collection, &request);
+            let mut paragraph = build_skia_paragraph(&request, collection, None);
             paragraph.layout(request.bounds.width());
             let y = request.bounds.top
-                + vertical_align_offset(&paragraph, request.bounds, request.vertical_align);
+                + vertical_align_offset(
+                    &paragraph,
+                    request.bounds,
+                    request.vertical_align,
+                    heights,
+                );
             for index in 0..boundaries.len() {
                 for (affinity, range, leading) in [
                     (

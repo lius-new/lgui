@@ -238,3 +238,91 @@ fn lcd_covers_english_chinese_and_digits_at_fractional_physical_sizes() {
         }
     }
 }
+
+/// Rows (first, last) that carry ink in the columns `x0..x1` of a 360x48 frame.
+#[cfg(target_os = "windows")]
+fn ink_rows(pixels: &[u8], x0: usize, x1: usize) -> Option<(usize, usize)> {
+    let mut rows = None;
+    for y in 0..48 {
+        for x in x0..x1.min(360) {
+            if pixels[(y * 360 + x) * 4] > 60 {
+                let (first, _) = rows.unwrap_or((y, y));
+                rows = Some((first, y));
+            }
+        }
+    }
+    rows
+}
+
+#[cfg(target_os = "windows")]
+fn draw_line(
+    text: &str,
+    style: TextStyle,
+    scale: f32,
+    line_h: f32,
+) -> Vec<u8> {
+    let rect = UiRect::new(4.0, 0.0, 340.0 / scale, line_h);
+    let mut cache = SkiaCache::new(1024 * 1024);
+    let mut surface = target(TextRasterization::Grayscale, true);
+    surface.canvas().clear(sk_color(Color::BLACK, 255));
+    surface.canvas().scale((scale, scale));
+    cache.draw_text(surface.canvas(), rect, text, style);
+    pixels(&mut surface)
+}
+
+/// Whatever the text holds, one style puts its glyphs on the same rows: a Latin
+/// letter typed after Chinese text must not move the Chinese, and a Latin
+/// baseline must not depend on which script came before it.
+#[cfg(target_os = "windows")]
+#[test]
+fn text_rows_do_not_depend_on_the_text_for_any_font_size_scale_or_height() {
+    let stacks: [&[&str]; 3] = [
+        &["Cascadia Mono", "Cascadia Code", "Consolas", "Courier New", "DengXian"],
+        &["Consolas", "Courier New", "DengXian"],
+        &["Segoe UI", "Microsoft YaHei"],
+    ];
+    for stack in stacks {
+        for size in [10.0f32, 11.0, 12.0, 13.0, 14.0, 15.0, 16.0, 18.0, 20.0] {
+            for scale in [1.0f32, 1.25, 1.5, 2.0] {
+                for line_h in [20.0f32, 22.0, 24.0] {
+                    if line_h * scale > 47.0 {
+                        continue;
+                    }
+                    for align in [
+                        lgui_core::text::TextVerticalAlign::CapCenter,
+                        lgui_core::text::TextVerticalAlign::Center,
+                    ] {
+                        let mut style =
+                            TextStyle::new(Color::WHITE, size, 400).font_families(stack);
+                        style.vertical_align = align;
+                        let case = format!("{} {size} x{scale} h{line_h} {align:?}", stack[0]);
+                        let cjk_cols = (
+                            (4.0 * scale) as usize,
+                            ((4.0 + size * 5.0) * scale) as usize,
+                        );
+                        let plain = draw_line("服务器部署", style, scale, line_h);
+                        let typed = draw_line("服务器部署h", style, scale, line_h);
+                        assert_eq!(
+                            ink_rows(&plain, cjk_cols.0, cjk_cols.1),
+                            ink_rows(&typed, cjk_cols.0, cjk_cols.1),
+                            "Chinese moved when a Latin letter followed it: {case}"
+                        );
+                        // The bottom of a capital H is the baseline.
+                        let lone = draw_line("H", style, scale, line_h);
+                        let after = draw_line("服H", style, scale, line_h);
+                        let width = (size * 0.5 * scale) as usize;
+                        let lone_x = (4.0 * scale) as usize;
+                        let after_x = ((4.0 + size) * scale) as usize;
+                        let lone_rows = ink_rows(&lone, lone_x, lone_x + width);
+                        let after_rows = ink_rows(&after, after_x + 1, after_x + width);
+                        assert_eq!(
+                            lone_rows.map(|rows| rows.1),
+                            after_rows.map(|rows| rows.1),
+                            "Latin baseline moved after Chinese: {case}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}

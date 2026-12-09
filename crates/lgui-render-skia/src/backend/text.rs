@@ -34,9 +34,11 @@ impl lgui_core::text::TextSystem for SkiaTextSystem {
         request: &lgui_core::text::TextLayoutRequest<'_>,
     ) -> Option<lgui_core::text::TextLayout> {
         SKIA_TEXT_FONTS.with(|fonts| {
-            let mut paragraph = build_skia_paragraph(request, fonts.borrow().clone(), None);
+            let mut collection = fonts.borrow().clone();
+            let heights = primary_visual_heights(&mut collection, request);
+            let mut paragraph = build_skia_paragraph(request, collection, None);
             paragraph.layout(request.bounds.width().max(1.0));
-            Some(portable_text_layout(&paragraph, request))
+            Some(portable_text_layout(&paragraph, request, heights))
         })
     }
 }
@@ -114,7 +116,8 @@ pub(super) fn build_skia_paragraph_with_options(
             lgui_core::text::TextDirection::RightToLeft => SkTextDirection::RTL,
             _ => SkTextDirection::LTR,
         })
-        .set_max_lines(request.max_lines);
+        .set_max_lines(request.max_lines)
+        .set_strut_style(skia_strut_style(request));
 
     let mut base_style = skia_paragraph_text_style(
         request.font_height,
@@ -192,6 +195,83 @@ pub(super) fn build_skia_paragraph_with_options(
     builder.build()
 }
 
+fn skia_font_style(
+    font_weight: i32,
+    font_width: lgui_core::text::TextFontWidth,
+    font_slant: lgui_core::text::TextFontSlant,
+) -> FontStyle {
+    FontStyle::new(
+        skia_safe::font_style::Weight::from(font_weight.clamp(1, 1000)),
+        skia_safe::font_style::Width::from(font_width.0.clamp(1, 9)),
+        match font_slant {
+            lgui_core::text::TextFontSlant::Upright => skia_safe::font_style::Slant::Upright,
+            lgui_core::text::TextFontSlant::Italic => skia_safe::font_style::Slant::Italic,
+            lgui_core::text::TextFontSlant::Oblique => skia_safe::font_style::Slant::Oblique,
+        },
+    )
+}
+
+fn request_families<'a>(request: &lgui_core::text::TextLayoutRequest<'a>) -> &'a [&'a str] {
+    if request.font_families.is_empty() {
+        lgui_core::backend::font_families()
+    } else {
+        request.font_families
+    }
+}
+
+/// Pins every line to the box of the style's primary font.
+///
+/// Without it a line takes the tallest font any of its glyphs fall back to, so
+/// typing one Latin letter after Chinese text moves the baseline and with it the
+/// glyphs already on screen. With it the line box and baseline depend on the
+/// style alone, never on the text. A paragraph that sets its own span sizes
+/// keeps content-driven lines, since a forced box would crop the larger spans.
+pub(super) fn skia_strut_style(request: &lgui_core::text::TextLayoutRequest<'_>) -> StrutStyle {
+    let size = request.font_height.abs().max(1.0);
+    let mut strut = StrutStyle::new();
+    strut
+        .set_strut_enabled(true)
+        .set_font_families(request_families(request))
+        .set_font_size(size)
+        .set_font_style(skia_font_style(
+            request.font_weight,
+            request.font_width,
+            request.font_slant,
+        ))
+        .set_force_strut_height(request.spans.iter().all(|span| span.font_height.is_none()));
+    if let Some(line_height) = request.line_height.filter(|height| *height > 0.0) {
+        strut
+            .set_height(line_height / size)
+            .set_height_override(true);
+    }
+    strut
+}
+
+/// Cap height and x-height of the style's primary font, which centering uses
+/// instead of whichever font the first glyph of the text happened to come from.
+pub(super) fn primary_visual_heights(
+    fonts: &mut FontCollection,
+    request: &lgui_core::text::TextLayoutRequest<'_>,
+) -> Option<VisualHeights> {
+    let size = request.font_height.abs().max(1.0);
+    let style = skia_font_style(request.font_weight, request.font_width, request.font_slant);
+    let typeface = fonts
+        .find_typefaces(request_families(request), style)
+        .into_iter()
+        .next()?;
+    let (_, metrics) = skia_safe::Font::from_typeface(typeface, size).metrics();
+    Some(VisualHeights {
+        cap: metrics.cap_height,
+        x: metrics.x_height,
+    })
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct VisualHeights {
+    pub(super) cap: f32,
+    pub(super) x: f32,
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn skia_paragraph_text_style(
     font_height: f32,
@@ -215,15 +295,7 @@ pub(super) fn skia_paragraph_text_style(
     style
         .set_font_families(families)
         .set_font_size(size)
-        .set_font_style(FontStyle::new(
-            skia_safe::font_style::Weight::from(font_weight.clamp(1, 1000)),
-            skia_safe::font_style::Width::from(font_width.0.clamp(1, 9)),
-            match font_slant {
-                lgui_core::text::TextFontSlant::Upright => skia_safe::font_style::Slant::Upright,
-                lgui_core::text::TextFontSlant::Italic => skia_safe::font_style::Slant::Italic,
-                lgui_core::text::TextFontSlant::Oblique => skia_safe::font_style::Slant::Oblique,
-            },
-        ))
+        .set_font_style(skia_font_style(font_weight, font_width, font_slant))
         .set_letter_spacing(tracking);
     if !locale.is_empty() {
         style.set_locale(locale);
@@ -272,6 +344,7 @@ pub(super) fn vertical_align_offset(
     paragraph: &Paragraph,
     bounds: UiRect,
     align: lgui_core::text::TextVerticalAlign,
+    heights: Option<VisualHeights>,
 ) -> f32 {
     let line_centered = ((bounds.height() - paragraph.height()) * 0.5).max(0.0);
     match align {
@@ -281,11 +354,11 @@ pub(super) fn vertical_align_offset(
         }
         lgui_core::text::TextVerticalAlign::Center => line_centered,
         lgui_core::text::TextVerticalAlign::CapCenter => {
-            visual_center_offset(paragraph, bounds, VisualBaseline::CapHeight)
+            visual_center_offset(paragraph, bounds, VisualBaseline::CapHeight, heights)
                 .unwrap_or(line_centered)
         }
         lgui_core::text::TextVerticalAlign::XCenter => {
-            visual_center_offset(paragraph, bounds, VisualBaseline::XHeight)
+            visual_center_offset(paragraph, bounds, VisualBaseline::XHeight, heights)
                 .unwrap_or(line_centered)
         }
     }
@@ -295,12 +368,20 @@ fn visual_center_offset(
     paragraph: &Paragraph,
     bounds: UiRect,
     baseline: VisualBaseline,
+    heights: Option<VisualHeights>,
 ) -> Option<f32> {
     let line = paragraph.get_line_metrics().into_iter().next()?;
-    let (_, style_metrics) = line.get_style_metrics(0..usize::MAX).into_iter().next()?;
-    let height = match baseline {
-        VisualBaseline::CapHeight => style_metrics.font_metrics.cap_height,
-        VisualBaseline::XHeight => style_metrics.font_metrics.x_height,
+    let height = match (heights, baseline) {
+        (Some(heights), VisualBaseline::CapHeight) => heights.cap,
+        (Some(heights), VisualBaseline::XHeight) => heights.x,
+        // No primary font could be resolved: use the font of the first glyphs.
+        (None, _) => {
+            let (_, style_metrics) = line.get_style_metrics(0..usize::MAX).into_iter().next()?;
+            match baseline {
+                VisualBaseline::CapHeight => style_metrics.font_metrics.cap_height,
+                VisualBaseline::XHeight => style_metrics.font_metrics.x_height,
+            }
+        }
     };
     if !height.is_finite() || height <= 0.0 {
         return None;
@@ -313,10 +394,11 @@ type Caret = (usize, lgui_core::text::TextAffinity, UiRect);
 pub(super) fn portable_text_layout(
     paragraph: &Paragraph,
     request: &lgui_core::text::TextLayoutRequest<'_>,
+    heights: Option<VisualHeights>,
 ) -> lgui_core::text::TextLayout {
     let utf16_boundaries = char_utf16_boundaries(request.text);
     let offset_y = request.bounds.top
-        + vertical_align_offset(paragraph, request.bounds, request.vertical_align);
+        + vertical_align_offset(paragraph, request.bounds, request.vertical_align, heights);
     let offset = (request.bounds.left, offset_y);
     let lines = layout_lines(paragraph, &utf16_boundaries, offset);
     let clusters = layout_clusters(paragraph, request.text, &utf16_boundaries, offset);
