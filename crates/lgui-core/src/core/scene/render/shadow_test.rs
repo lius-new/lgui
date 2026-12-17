@@ -104,6 +104,94 @@ fn shadow_scales_filter_distances_with_dpi() {
     );
 }
 
+fn shadow_layer(top: f32, commands: Vec<ScenePrimitive>) -> ScenePrimitive {
+    let mut spec = CompositingLayerSpec::new();
+    spec.shadow = Some(ShadowStyle::default());
+    ScenePrimitive::CompositingLayer {
+        id: UiId::new("shadow"),
+        rect: UiRect::new(0.0, top, 100.0, top + 100.0),
+        spec,
+        content_signature: super::signature::command_signature(&commands),
+        commands,
+        phase: RenderPhase::Content,
+    }
+}
+
+fn projected_shadow(top: f32, commands: Vec<ScenePrimitive>) -> Scene {
+    let mut scene = Scene::new();
+    scene.push(shadow_layer(top, commands));
+    scene.project_to_physical(UiScale::new(0.8))
+}
+
+fn fill(id: &'static str, local: UiRect, radius: f32) -> ScenePrimitive {
+    ScenePrimitive::Rect {
+        id: UiId::new(id),
+        rect: local,
+        style: VisualStyle::filled(Color::WHITE).radius(radius),
+        phase: RenderPhase::Content,
+    }
+}
+
+#[test]
+fn shadow_projects_clipped_fills_on_the_window_pixel_grid() {
+    let plain = fill("hairline", UiRect::new(10.0, 53.25, 80.0, 54.5), 0.0);
+    let rounded = fill("rounded", UiRect::new(10.0, 53.25, 80.0, 54.5), 1.0);
+    let clip = ScenePrimitive::Clip {
+        id: UiId::new("clip"),
+        rect: UiRect::new(0.0, 50.0, 90.0, 80.0),
+        commands: vec![plain, rounded],
+        child_signature: 0,
+        phase: RenderPhase::Content,
+    };
+    let scene = projected_shadow(7.0, vec![clip]);
+    let ScenePrimitive::CompositingLayer {
+        rect: layer,
+        commands,
+        ..
+    } = &scene.commands()[0]
+    else {
+        panic!("shadow layer");
+    };
+    let ScenePrimitive::Clip { rect, commands, .. } = &commands[0] else {
+        panic!("rectangular clip");
+    };
+    assert_eq!(layer.top, 5.0);
+    assert_eq!(rect.top + layer.top, 46.0);
+    // The origin 5.6 and local start 42.6 add up to 48.2 physical pixels.
+    let plain = commands[0].rect().translate(layer.left, layer.top);
+    assert_eq!((plain.top, plain.bottom), (48.0, 49.0));
+    let rounded = commands[1].rect().translate(layer.left, layer.top);
+    assert!((rounded.top - 48.2).abs() < 0.00001, "{rounded:?}");
+    assert!((rounded.bottom - 49.2).abs() < 0.00001, "{rounded:?}");
+}
+
+#[test]
+fn nested_shadows_compute_their_own_pixel_phase() {
+    let child = fill("hairline", UiRect::new(10.0, 53.25, 80.0, 54.5), 0.0);
+    let scene = projected_shadow(7.0, vec![shadow_layer(7.0, vec![child])]);
+    let ScenePrimitive::CompositingLayer {
+        rect: outer,
+        commands,
+        ..
+    } = &scene.commands()[0]
+    else {
+        panic!("outer shadow");
+    };
+    let ScenePrimitive::CompositingLayer {
+        rect: inner,
+        commands,
+        ..
+    } = &commands[0]
+    else {
+        panic!("inner shadow");
+    };
+    assert_eq!(outer.top + inner.top, 11.0);
+    let rect = commands[0]
+        .rect()
+        .translate(outer.left + inner.left, outer.top + inner.top);
+    assert_eq!((rect.top, rect.bottom), (54.0, 55.0));
+}
+
 #[test]
 fn shadow_respects_internal_clip_and_excludes_detached_popups() {
     let mut tree = tree(40.0, Some(ShadowStyle::default()));

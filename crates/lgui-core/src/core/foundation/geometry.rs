@@ -279,22 +279,26 @@ impl UiScale {
     /// it, and no pixel is partly covered. A span under two pixels, a hairline, keeps its width
     /// instead, at least one pixel, so that it neither vanishes nor doubles.
     pub fn snapped_ui_rect(self, logical: UiRect) -> UiRect {
-        let (left, right) = self.snapped_span(logical.left, logical.right);
-        let (top, bottom) = self.snapped_span(logical.top, logical.bottom);
+        self.snapped_ui_rect_with_offset(logical, Point::default())
+    }
+
+    pub(crate) fn snapped_ui_rect_with_offset(self, logical: UiRect, offset: Point) -> UiRect {
+        let (left, right) = self.snapped_span(logical.left, logical.right, offset.x);
+        let (top, bottom) = self.snapped_span(logical.top, logical.bottom, offset.y);
         UiRect::new(left, top, right, bottom)
     }
 
-    fn snapped_span(self, start: f32, end: f32) -> (f32, f32) {
+    fn snapped_span(self, start: f32, end: f32, offset: f32) -> (f32, f32) {
         let (start, end) = (self.physical_ui_value(start), self.physical_ui_value(end));
         let length = end - start;
         if length <= 0.0 {
-            return (start, end);
+            return (start + offset, end + offset);
         }
-        let first = (start + 0.5).floor();
+        let first = (start + offset + 0.5).floor();
         if length < 2.0 {
             (first, first + length.round().max(1.0))
         } else {
-            (first, (end + 0.5).floor())
+            (first, (end + offset + 0.5).floor())
         }
     }
 

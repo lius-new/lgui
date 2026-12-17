@@ -1,31 +1,81 @@
+use super::signature::command_signature;
 use super::{primitive::*, *};
-use super::{signature::command_signature, transform::translate_command};
+
+#[derive(Clone, Copy)]
+struct Projection {
+    scale: UiScale,
+    offset: Point,
+}
+
+impl Projection {
+    fn new(scale: UiScale) -> Self {
+        Self {
+            scale,
+            offset: Point::default(),
+        }
+    }
+
+    fn rect(self, logical: UiRect) -> UiRect {
+        self.scale
+            .physical_ui_rect(logical)
+            .translate(self.offset.x, self.offset.y)
+    }
+
+    fn snapped_rect(self, logical: UiRect) -> UiRect {
+        self.scale.snapped_ui_rect_with_offset(logical, self.offset)
+    }
+
+    fn point(self, logical: Point) -> Point {
+        let physical = self.scale.physical_ui_point(logical);
+        Point::new(physical.x + self.offset.x, physical.y + self.offset.y)
+    }
+
+    fn commands(self, commands: &[ScenePrimitive]) -> Vec<ScenePrimitive> {
+        commands
+            .iter()
+            .map(|command| project_at(command, self))
+            .collect()
+    }
+
+    fn child_signature(self, commands: &[ScenePrimitive], signature: u64) -> u64 {
+        if self.offset.x == 0.0 && self.offset.y == 0.0 {
+            signature
+        } else {
+            command_signature(commands)
+        }
+    }
+}
 
 pub(super) fn project_command(command: &ScenePrimitive, scale: UiScale) -> ScenePrimitive {
+    project_at(command, Projection::new(scale))
+}
+
+fn project_at(command: &ScenePrimitive, projection: Projection) -> ScenePrimitive {
     match command {
         ScenePrimitive::Rect { .. }
         | ScenePrimitive::Ellipse { .. }
         | ScenePrimitive::Text { .. }
         | ScenePrimitive::Custom { .. }
-        | ScenePrimitive::Line { .. } => project_shape(command, scale),
+        | ScenePrimitive::Line { .. } => project_shape(command, projection),
         ScenePrimitive::Path { .. }
         | ScenePrimitive::Image { .. }
         | ScenePrimitive::Icon { .. }
-        | ScenePrimitive::Glow { .. } => project_media(command, scale),
+        | ScenePrimitive::Glow { .. } => project_media(command, projection),
         ScenePrimitive::BackdropBlur { .. }
         | ScenePrimitive::BackdropBlurPath { .. }
         | ScenePrimitive::ContentBlur { .. }
-        | ScenePrimitive::Overlay { .. } => project_effect(command, scale),
+        | ScenePrimitive::Overlay { .. } => project_effect(command, projection),
         ScenePrimitive::CompositingLayer { .. }
         | ScenePrimitive::StaticLayer { .. }
-        | ScenePrimitive::ScrollRaster { .. } => project_layer(command, scale),
+        | ScenePrimitive::ScrollRaster { .. } => project_layer(command, projection),
         ScenePrimitive::Clip { .. } | ScenePrimitive::ClipPath { .. } => {
-            project_clip(command, scale)
+            project_clip(command, projection)
         }
     }
 }
 
-fn project_shape(command: &ScenePrimitive, scale: UiScale) -> ScenePrimitive {
+fn project_shape(command: &ScenePrimitive, projection: Projection) -> ScenePrimitive {
+    let scale = projection.scale;
     match command {
         ScenePrimitive::Rect {
             id,
@@ -37,9 +87,9 @@ fn project_shape(command: &ScenePrimitive, scale: UiScale) -> ScenePrimitive {
             // A plain fill is put on the pixel grid. A rounded or stroked rect keeps its
             // fractional edges: its outline is drawn around them.
             rect: if style.radius <= 0.0 && style.stroke.is_none() {
-                scale.snapped_ui_rect(*rect)
+                projection.snapped_rect(*rect)
             } else {
-                scale.physical_ui_rect(*rect)
+                projection.rect(*rect)
             },
             style: project_visual_style(*style, scale),
             phase: *phase,
@@ -51,7 +101,7 @@ fn project_shape(command: &ScenePrimitive, scale: UiScale) -> ScenePrimitive {
             phase,
         } => ScenePrimitive::Ellipse {
             id: id.clone(),
-            rect: scale.physical_ui_rect(*rect),
+            rect: projection.rect(*rect),
             style: project_visual_style(*style, scale),
             phase: *phase,
         },
@@ -63,7 +113,7 @@ fn project_shape(command: &ScenePrimitive, scale: UiScale) -> ScenePrimitive {
             phase,
         } => ScenePrimitive::Text {
             id: id.clone(),
-            rect: scale.physical_ui_rect(*rect),
+            rect: projection.rect(*rect),
             text: text.clone(),
             style: project_text_style(*style, scale),
             phase: *phase,
@@ -76,7 +126,7 @@ fn project_shape(command: &ScenePrimitive, scale: UiScale) -> ScenePrimitive {
             phase,
         } => ScenePrimitive::Custom {
             id: id.clone(),
-            rect: scale.physical_ui_rect(*rect),
+            rect: projection.rect(*rect),
             key: key.clone(),
             style: *style,
             phase: *phase,
@@ -89,8 +139,8 @@ fn project_shape(command: &ScenePrimitive, scale: UiScale) -> ScenePrimitive {
             phase,
         } => ScenePrimitive::Line {
             id: id.clone(),
-            start: scale.physical_ui_point(*start),
-            end: scale.physical_ui_point(*end),
+            start: projection.point(*start),
+            end: projection.point(*end),
             stroke: project_stroke(*stroke, scale),
             phase: *phase,
         },
@@ -98,7 +148,8 @@ fn project_shape(command: &ScenePrimitive, scale: UiScale) -> ScenePrimitive {
     }
 }
 
-fn project_media(command: &ScenePrimitive, scale: UiScale) -> ScenePrimitive {
+fn project_media(command: &ScenePrimitive, projection: Projection) -> ScenePrimitive {
+    let scale = projection.scale;
     match command {
         ScenePrimitive::Path {
             id,
@@ -108,8 +159,8 @@ fn project_media(command: &ScenePrimitive, scale: UiScale) -> ScenePrimitive {
             phase,
         } => ScenePrimitive::Path {
             id: id.clone(),
-            rect: scale.physical_ui_rect(*rect),
-            path: project_path(path, scale),
+            rect: projection.rect(*rect),
+            path: project_path(path, projection),
             style: project_path_style(*style, scale),
             phase: *phase,
         },
@@ -123,7 +174,7 @@ fn project_media(command: &ScenePrimitive, scale: UiScale) -> ScenePrimitive {
             phase,
         } => ScenePrimitive::Image {
             id: id.clone(),
-            rect: scale.physical_ui_rect(*rect),
+            rect: projection.rect(*rect),
             source: source.clone(),
             request: request.clone(),
             fit: *fit,
@@ -138,7 +189,7 @@ fn project_media(command: &ScenePrimitive, scale: UiScale) -> ScenePrimitive {
             phase,
         } => ScenePrimitive::Icon {
             id: id.clone(),
-            rect: scale.physical_ui_rect(*rect),
+            rect: projection.rect(*rect),
             key: key.clone(),
             style: *style,
             phase: *phase,
@@ -151,7 +202,7 @@ fn project_media(command: &ScenePrimitive, scale: UiScale) -> ScenePrimitive {
             phase,
         } => ScenePrimitive::Glow {
             id: id.clone(),
-            rect: scale.physical_ui_rect(*rect),
+            rect: projection.rect(*rect),
             color: *color,
             alpha: *alpha,
             phase: *phase,
@@ -160,7 +211,8 @@ fn project_media(command: &ScenePrimitive, scale: UiScale) -> ScenePrimitive {
     }
 }
 
-fn project_effect(command: &ScenePrimitive, scale: UiScale) -> ScenePrimitive {
+fn project_effect(command: &ScenePrimitive, projection: Projection) -> ScenePrimitive {
+    let scale = projection.scale;
     match command {
         ScenePrimitive::BackdropBlur {
             id,
@@ -169,7 +221,7 @@ fn project_effect(command: &ScenePrimitive, scale: UiScale) -> ScenePrimitive {
             phase,
         } => ScenePrimitive::BackdropBlur {
             id: id.clone(),
-            rect: scale.physical_ui_rect(*rect),
+            rect: projection.rect(*rect),
             style: project_blur_style(*style, scale),
             phase: *phase,
         },
@@ -181,8 +233,8 @@ fn project_effect(command: &ScenePrimitive, scale: UiScale) -> ScenePrimitive {
             phase,
         } => ScenePrimitive::BackdropBlurPath {
             id: id.clone(),
-            rect: scale.physical_ui_rect(*rect),
-            path: project_path(path, scale),
+            rect: projection.rect(*rect),
+            path: project_path(path, projection),
             style: project_blur_style(*style, scale),
             phase: *phase,
         },
@@ -193,17 +245,17 @@ fn project_effect(command: &ScenePrimitive, scale: UiScale) -> ScenePrimitive {
             commands,
             child_signature,
             phase,
-        } => ScenePrimitive::ContentBlur {
-            id: id.clone(),
-            rect: scale.physical_ui_rect(*rect),
-            style: project_blur_style(*style, scale),
-            commands: commands
-                .iter()
-                .map(|command| project_command(command, scale))
-                .collect(),
-            child_signature: *child_signature,
-            phase: *phase,
-        },
+        } => {
+            let commands = projection.commands(commands);
+            ScenePrimitive::ContentBlur {
+                id: id.clone(),
+                rect: projection.rect(*rect),
+                style: project_blur_style(*style, scale),
+                child_signature: projection.child_signature(&commands, *child_signature),
+                commands,
+                phase: *phase,
+            }
+        }
         ScenePrimitive::Overlay {
             id,
             rect,
@@ -211,7 +263,7 @@ fn project_effect(command: &ScenePrimitive, scale: UiScale) -> ScenePrimitive {
             phase,
         } => ScenePrimitive::Overlay {
             id: id.clone(),
-            rect: scale.physical_ui_rect(*rect),
+            rect: projection.rect(*rect),
             style: style.clone(),
             phase: *phase,
         },
@@ -221,7 +273,7 @@ fn project_effect(command: &ScenePrimitive, scale: UiScale) -> ScenePrimitive {
 
 fn project_compositing_layer(
     command: &ScenePrimitive,
-    scale: UiScale,
+    projection: Projection,
     signature_scale: u64,
 ) -> ScenePrimitive {
     let ScenePrimitive::CompositingLayer {
@@ -235,10 +287,11 @@ fn project_compositing_layer(
     else {
         unreachable!("dispatched by project_layer")
     };
+    let scale = projection.scale;
     let mut spec = *spec;
     spec.transform = spec.transform.project_to_physical(scale);
     spec.shadow = spec.shadow.map(|shadow| shadow.project_to_physical(scale));
-    let projected_rect = scale.physical_ui_rect(*rect);
+    let projected_rect = projection.rect(*rect);
     let rect = if spec.shadow.is_some() {
         UiRect::new(
             projected_rect.left.floor(),
@@ -249,21 +302,16 @@ fn project_compositing_layer(
     } else {
         projected_rect
     };
-    let commands = commands
-        .iter()
-        .map(|command| {
-            let projected = project_command(command, scale);
-            if rect.left == projected_rect.left && rect.top == projected_rect.top {
-                projected
-            } else {
-                translate_command(
-                    &projected,
-                    projected_rect.left - rect.left,
-                    projected_rect.top - rect.top,
-                )
-            }
-        })
-        .collect::<Vec<_>>();
+    // The buffer starts at the rounded origin. Apply the remainder before snapping
+    // its fills and clips, so they still land on the enclosing pixel grid.
+    let children = Projection {
+        scale,
+        offset: Point::new(
+            projected_rect.left - rect.left,
+            projected_rect.top - rect.top,
+        ),
+    };
+    let commands = children.commands(commands);
     let content_signature = if spec.shadow.is_some() {
         command_signature(&commands)
     } else {
@@ -279,11 +327,12 @@ fn project_compositing_layer(
     }
 }
 
-fn project_layer(command: &ScenePrimitive, scale: UiScale) -> ScenePrimitive {
+fn project_layer(command: &ScenePrimitive, projection: Projection) -> ScenePrimitive {
+    let scale = projection.scale;
     let signature_scale = scale.factor().to_bits() as u64;
     match command {
         ScenePrimitive::CompositingLayer { .. } => {
-            project_compositing_layer(command, scale, signature_scale)
+            project_compositing_layer(command, projection, signature_scale)
         }
         ScenePrimitive::StaticLayer {
             id,
@@ -296,15 +345,14 @@ fn project_layer(command: &ScenePrimitive, scale: UiScale) -> ScenePrimitive {
             let mut spec = spec.clone();
             spec.offset_x = scale.physical_ui_value(spec.offset_x);
             spec.offset_y = scale.physical_ui_value(spec.offset_y);
+            let commands = projection.commands(commands);
             ScenePrimitive::StaticLayer {
                 id: id.clone(),
-                rect: scale.physical_ui_rect(*rect),
+                rect: projection.rect(*rect),
                 spec,
-                commands: commands
-                    .iter()
-                    .map(|command| project_command(command, scale))
-                    .collect(),
-                child_signature: child_signature ^ signature_scale,
+                child_signature: projection
+                    .child_signature(&commands, child_signature ^ signature_scale),
+                commands,
                 phase: *phase,
             }
         }
@@ -321,15 +369,14 @@ fn project_layer(command: &ScenePrimitive, scale: UiScale) -> ScenePrimitive {
             spec.content_height = scale.physical_ui_length(spec.content_height);
             spec.scroll_y = scale.physical_ui_value(spec.scroll_y);
             spec.tile_height_px = scale.physical_ui_length(spec.tile_height_px);
+            let commands = projection.commands(commands);
             ScenePrimitive::ScrollRaster {
                 id: id.clone(),
-                viewport: scale.physical_ui_rect(*viewport),
+                viewport: projection.rect(*viewport),
                 spec,
-                commands: commands
-                    .iter()
-                    .map(|command| project_command(command, scale))
-                    .collect(),
-                child_signature: child_signature ^ signature_scale,
+                child_signature: projection
+                    .child_signature(&commands, child_signature ^ signature_scale),
+                commands,
                 phase: *phase,
             }
         }
@@ -337,8 +384,8 @@ fn project_layer(command: &ScenePrimitive, scale: UiScale) -> ScenePrimitive {
     }
 }
 
-fn project_clip(command: &ScenePrimitive, scale: UiScale) -> ScenePrimitive {
-    let signature_scale = scale.factor().to_bits() as u64;
+fn project_clip(command: &ScenePrimitive, projection: Projection) -> ScenePrimitive {
+    let signature_scale = projection.scale.factor().to_bits() as u64;
     match command {
         ScenePrimitive::Clip {
             id,
@@ -346,17 +393,18 @@ fn project_clip(command: &ScenePrimitive, scale: UiScale) -> ScenePrimitive {
             commands,
             child_signature,
             phase,
-        } => ScenePrimitive::Clip {
-            id: id.clone(),
-            // The same grid as the fills inside it, so no edge of a clip is partly covered.
-            rect: scale.snapped_ui_rect(*rect),
-            commands: commands
-                .iter()
-                .map(|command| project_command(command, scale))
-                .collect(),
-            child_signature: child_signature ^ signature_scale,
-            phase: *phase,
-        },
+        } => {
+            let commands = projection.commands(commands);
+            ScenePrimitive::Clip {
+                id: id.clone(),
+                // The same grid as the fills inside it, so no edge of a clip is partly covered.
+                rect: projection.snapped_rect(*rect),
+                child_signature: projection
+                    .child_signature(&commands, child_signature ^ signature_scale),
+                commands,
+                phase: *phase,
+            }
+        }
         ScenePrimitive::ClipPath {
             id,
             rect,
@@ -364,17 +412,18 @@ fn project_clip(command: &ScenePrimitive, scale: UiScale) -> ScenePrimitive {
             commands,
             child_signature,
             phase,
-        } => ScenePrimitive::ClipPath {
-            id: id.clone(),
-            rect: scale.physical_ui_rect(*rect),
-            path: project_path(path, scale),
-            commands: commands
-                .iter()
-                .map(|command| project_command(command, scale))
-                .collect(),
-            child_signature: child_signature ^ signature_scale,
-            phase: *phase,
-        },
+        } => {
+            let commands = projection.commands(commands);
+            ScenePrimitive::ClipPath {
+                id: id.clone(),
+                rect: projection.rect(*rect),
+                path: project_path(path, projection),
+                child_signature: projection
+                    .child_signature(&commands, child_signature ^ signature_scale),
+                commands,
+                phase: *phase,
+            }
+        }
         _ => unreachable!("dispatched by project_command"),
     }
 }
@@ -407,22 +456,22 @@ fn project_blur_style(mut style: BlurStyle, scale: UiScale) -> BlurStyle {
     style
 }
 
-fn project_path(path: &UiPath, scale: UiScale) -> UiPath {
+fn project_path(path: &UiPath, projection: Projection) -> UiPath {
     UiPath::new(path.commands().iter().map(|command| match *command {
-        UiPathCommand::MoveTo(point) => UiPathCommand::MoveTo(scale.physical_ui_point(point)),
-        UiPathCommand::LineTo(point) => UiPathCommand::LineTo(scale.physical_ui_point(point)),
+        UiPathCommand::MoveTo(point) => UiPathCommand::MoveTo(projection.point(point)),
+        UiPathCommand::LineTo(point) => UiPathCommand::LineTo(projection.point(point)),
         UiPathCommand::QuadraticTo { control, to } => UiPathCommand::QuadraticTo {
-            control: scale.physical_ui_point(control),
-            to: scale.physical_ui_point(to),
+            control: projection.point(control),
+            to: projection.point(to),
         },
         UiPathCommand::CubicTo {
             control1,
             control2,
             to,
         } => UiPathCommand::CubicTo {
-            control1: scale.physical_ui_point(control1),
-            control2: scale.physical_ui_point(control2),
-            to: scale.physical_ui_point(to),
+            control1: projection.point(control1),
+            control2: projection.point(control2),
+            to: projection.point(to),
         },
         UiPathCommand::Close => UiPathCommand::Close,
     }))
